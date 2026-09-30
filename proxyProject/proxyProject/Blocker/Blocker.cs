@@ -73,7 +73,7 @@ public class Blocker : IBlocker
                 }
             }
             // check for ipv6 address and max token length
-            if (token.Contains(":") || token.Length > tokenMaxLength)
+            if (token.Contains(":") || token.Length > tokenMaxLength || CheckForBlockedDomain(token))
             {
                 continue;
             }
@@ -113,5 +113,24 @@ public class Blocker : IBlocker
     {
         Regex regex = new Regex("[A-Za-z0-9]+-_", RegexOptions.IgnoreCase);
         return regex.IsMatch(label);
+    }
+
+    private bool CheckForBlockedDomain(string token)
+    {
+        string[] restrictedDomains =
+        {
+            "localhost",
+            "localhost.localdomain",
+            "local",
+            "broadcasthost",
+            "ip6-localhost",
+            "ip6-loopback",
+            "ip6-localnet",
+            "ip6-mcastprefix",
+            "ip6-allnodes",
+            "ip6-allrouters",
+            "ip6-allhosts"
+        };
+        return restrictedDomains.Any(token.Contains);
     }
 }
