@@ -1,0 +1,117 @@
+using System.Text.RegularExpressions;
+
+namespace proxyProject.Blocker;
+
+public class Blocker : IBlocker
+{
+    public LinkedList<string> LoadBlockerDomain(string fileUrl)
+    {
+        var fullPath = Path.GetFullPath(fileUrl);
+        if (!File.Exists(fullPath))
+        {
+            throw new FileNotFoundException($"Soubor nenalezen: {fullPath}", fullPath);
+        }
+        
+        LinkedList<string> domains = new LinkedList<string>();
+        using (StreamReader reader = new StreamReader(fileUrl))
+        {
+            Console.WriteLine("File opened");
+            while (!reader.EndOfStream)
+            {
+               string? currentLine = reader.ReadLine(); // current line is loaded
+               if (currentLine is null)
+               {
+                   continue;
+               }
+
+               string[] tokens = currentLine.Split(" ");
+               Console.WriteLine(tokens);
+               LinkedList<string> validTokens = FindHashTag(tokens);
+               var verifiedTokens = VerifyDomainName(validTokens);
+               domains = ConcatList(domains, verifiedTokens);
+            }
+        }
+
+        return domains;
+    }
+
+    /// <summary>
+    /// Finds # in current line, if exists, than returns valid tokens before #
+    /// for current line to process check for address
+    /// </summary>
+    /// <param name="tokens"></param>
+    public LinkedList<string> FindHashTag(string[] tokens)
+    {
+        LinkedList<string> returnList = new LinkedList<string>();
+        int lenght = tokens.Length;
+        for (int i = 0; i < lenght; i++)
+        {
+            if (String.CompareOrdinal(tokens[i], "#") == 0)
+            {
+                return returnList;
+            }
+            returnList.AddLast(tokens[i]);
+        }
+
+        return returnList;
+    }
+    private LinkedList<string> VerifyDomainName(LinkedList<string> validTokens)
+    {
+        LinkedList<string> validTokensList = new LinkedList<string>();
+        int tokenMaxLength = 253;
+        
+        foreach (string token in validTokens)
+        {
+            int tokenLength = token.Length;
+            // max length of entire token is less than 253 characters
+            // optional dot at the end is OK
+            if (String.CompareOrdinal(token[tokenLength - 1].ToString(), ".") == 0)
+            {
+                if (tokenLength + 1 != tokenMaxLength)
+                {
+                    continue;
+                }
+            }
+            // check for ipv6 address and max token length
+            if (token.Contains(":") || token.Length > tokenMaxLength)
+            {
+                continue;
+            }
+            string[] labels = token.Split(".");
+            
+            if (labels.Length < 1 && labels.Length > 127)
+            {
+                continue;
+            }
+            
+            foreach (var label in labels)
+            {
+                if (label.Length < 1 && label.Length > 63)
+                {
+                    break;
+                }
+                if (!CheckRegex(label))
+                {
+                    break; // current label is invalid, skip domain name
+                }
+            }
+            // TODO: IPv4 addresses still pass, fix this
+            validTokensList.AddLast(token);
+        }
+        return validTokensList;
+    }
+
+    private LinkedList<string> ConcatList(LinkedList<string> original, LinkedList<string> newList)
+    {
+        foreach (var item in newList)
+        {
+            original.AddLast(item);
+        }
+        return original;
+    }
+    private bool CheckRegex(string label)
+    {
+        Regex regex = new Regex("[A-Za-z0-9]+-_", RegexOptions.IgnoreCase);
+        return regex.IsMatch(label);
+    }
+}
