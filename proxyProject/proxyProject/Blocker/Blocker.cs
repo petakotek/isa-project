@@ -73,7 +73,7 @@ public class Blocker : IBlocker
                 }
             }
             // check for ipv6 address and max token length
-            if (token.Contains(":") || token.Length > tokenMaxLength || CheckForBlockedDomain(token))
+            if (token.Contains(":") || token.Length > tokenMaxLength || CheckForBlockedDomain(token) || IsIpAdress(token))
             {
                 continue;
             }
@@ -95,7 +95,6 @@ public class Blocker : IBlocker
                     break; // current label is invalid, skip domain name
                 }
             }
-            // TODO: IPv4 addresses still pass, fix this
             validTokensList.AddLast(token);
         }
         return validTokensList;
@@ -132,5 +131,22 @@ public class Blocker : IBlocker
             "ip6-allhosts"
         };
         return restrictedDomains.Any(token.Contains);
+    }
+    
+    private bool IsIpAdress(string token)
+    {
+        Regex regex = new Regex("[0-9]", RegexOptions.IgnoreCase);
+        string[] labels = token.Split(".");
+        bool invalid = true;
+
+        foreach (var label in labels)
+        {
+            if (!regex.IsMatch(label))
+            {
+                invalid = false;
+            }
+        }
+        
+        return invalid;
     }
 }
