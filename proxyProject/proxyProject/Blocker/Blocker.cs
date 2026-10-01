@@ -67,37 +67,47 @@ public class Blocker : IBlocker
             // optional dot at the end is OK
             if (String.CompareOrdinal(token[tokenLength - 1].ToString(), ".") == 0)
             {
-                if (tokenLength + 1 != tokenMaxLength)
+                if (tokenLength + 1 > tokenMaxLength)
                 {
                     continue;
                 }
+
+                ProcessVerify(token.Remove(token.Length - 1), tokenMaxLength - 1, ref validTokensList);
+            }
+            else
+            {
+                ProcessVerify(token, tokenMaxLength, ref validTokensList);
             }
             // check for ipv6 address and max token length
-            if (token.Contains(":") || token.Length > tokenMaxLength || CheckForBlockedDomain(token) || IsIpAdress(token))
-            {
-                continue;
-            }
-            string[] labels = token.Split(".");
-            
-            if (labels.Length < 1 && labels.Length > 127)
-            {
-                continue;
-            }
-            
-            foreach (var label in labels)
-            {
-                if (label.Length < 1 && label.Length > 63)
-                {
-                    break;
-                }
-                if (!CheckRegex(label))
-                {
-                    break; // current label is invalid, skip domain name
-                }
-            }
-            validTokensList.AddLast(token);
         }
         return validTokensList;
+    }
+
+    private void ProcessVerify(string token, int tokenMaxLength, ref LinkedList<string> validTokensList)
+    {
+        if (token.Contains(":") || token.Length > tokenMaxLength || CheckForBlockedDomain(token) || IsIpAdress(token))
+        {
+            return;
+        }
+        string[] labels = token.Split(".");
+            
+        if (labels.Length < 1 && labels.Length > 127)
+        {
+            return;
+        }
+            
+        foreach (var label in labels)
+        {
+            if (label.Length < 1 && label.Length > 63)
+            {
+                break;
+            }
+            if (!CheckRegex(label))
+            {
+                break; // current label is invalid, skip domain name
+            }
+        }
+        validTokensList.AddLast(token);
     }
 
     private LinkedList<string> ConcatList(LinkedList<string> original, LinkedList<string> newList)
