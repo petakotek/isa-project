@@ -21,16 +21,18 @@ public class CommandSetter : ICommandSetter
         };
     }
 
-    public void SetCommand<T>(string shortcut, string description, ArgumentArity arity)
+    public Option<T> SetCommand<T>(string shortcut, string description, ArgumentArity arity)
     {
         var option = CreateOption<T>(shortcut, description, ArgumentArity.ExactlyOne);
-        _rootCommand.Add(option);
+        _rootCommand.Options.Add(option);
+        return option;
     }
 
-    public void SetCommand<T>(string shortcut, string description, ArgumentArity arity, T defaultValue)
+    public Option<T> SetCommand<T>(string shortcut, string description, ArgumentArity arity, T defaultValue)
     {
         var option = CreateOption<T>(shortcut, description, ArgumentArity.ExactlyOne);
         option.DefaultValueFactory = _ => defaultValue;
-        _rootCommand.Add(option);
+        _rootCommand.Options.Add(option);
+        return option;
     }
 }
