@@ -1,4 +1,4 @@
-namespace proxyProject.Blocker;
+namespace proxyProject.Tools.Blocker;
 
 public interface IBlocker
 {

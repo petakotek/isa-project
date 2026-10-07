@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace proxyProject.Blocker;
+namespace proxyProject.Tools.Blocker;
 
 public class Blocker : IBlocker
 {
@@ -15,7 +15,6 @@ public class Blocker : IBlocker
         LinkedList<string> domains = new LinkedList<string>();
         using (StreamReader reader = new StreamReader(fileUrl))
         {
-            Console.WriteLine("File opened");
             while (!reader.EndOfStream)
             {
                string? currentLine = reader.ReadLine(); // current line is loaded
@@ -23,18 +22,21 @@ public class Blocker : IBlocker
                {
                    continue;
                }
-
-               string[] tokens = currentLine.Split(" ");
-               Console.WriteLine(tokens);
-               LinkedList<string> validTokens = FindHashTag(tokens);
-               var verifiedTokens = VerifyDomainName(validTokens);
-               domains = ConcatList(domains, verifiedTokens);
+               domains = CheckFileDomains(currentLine, domains);
             }
         }
 
         return domains;
     }
 
+    public LinkedList<string> CheckFileDomains(string currentLine, LinkedList<string> domains)
+    {
+        string[] tokens = currentLine.Split(" ");
+        LinkedList<string> validTokens = FindHashTag(tokens);
+        var verifiedTokens = VerifyDomainName(validTokens);
+        return ConcatList(domains, verifiedTokens);
+    }
+    
     /// <summary>
     /// Finds # in current line, if exists, than returns valid tokens before #
     /// for current line to process check for address
