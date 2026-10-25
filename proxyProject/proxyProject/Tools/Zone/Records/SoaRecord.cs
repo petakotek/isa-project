@@ -1,12 +1,13 @@
+
 namespace proxyProject.Tools.Zone.Records;
 
 public record SoaRecord : IZoneData
 {
-    public string MName { get; init; }
-    public string Rname { get; init; }
-    public string Serial { get; init; }
-    public string Refresh { get; init; }
-    public int Retry { get; init; }
-    public int Expire  { get; init; }
-    public int Minimum  { get; init; }
+    public required string? MName { get; set; } = null;
+    public required string? Rname { get; set; } = null;
+    public required string? Serial { get; set; } = null;
+    public required string? Refresh { get; set; } = null;
+    public required string? Retry { get; set; } = null;
+    public required string? Expire  { get; set; } = null;
+    public required string? Minimum  { get; set; } = null;
 }
