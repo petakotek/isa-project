@@ -1,9 +1,10 @@
 namespace proxyProject.Tools.Zone.Records;
 
-public struct ZoneFileRowStruct
+public record ZoneFileRowStruct
 {
-    public string Owner { get; init; }
-    public int Ttl { get; init; }
-    public bool InIncluded { get; init; }
-    public IZoneData Data { get; init; }
+    public string? Owner { get; set; }
+    public int Ttl { get; set; }
+    public bool InIncluded { get; set; }
+    public string? Type { get; set; }
+    public IZoneData? RData { get; set; }
 }
