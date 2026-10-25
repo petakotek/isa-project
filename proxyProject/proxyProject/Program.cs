@@ -1,29 +1,107 @@
 ﻿using System.CommandLine;
+using System.Net.Sockets;
 using proxyProject.Tools.Blocker;
+using proxyProject.Tools.CommandSetter;
+using proxyProject.Tools.Zone;
+using proxyProject.Network;
+using proxyProject.Socketer;
 
 namespace proxyProject;
 
 public static class Program
 {
-    public static int Main(string[] args)
+    public static async Task<int> Main(string[] args)
     {
         RootCommand rootCommand = new RootCommand("Filtering DNS-to-DoH Proxy");
         CommandSetter setter = new CommandSetter(rootCommand);
         
-        var upstreamOption = setter.SetCommand<string>("-u", "URL of the upstream", ArgumentArity.ExactlyOne);
-        var portOption = setter.SetCommand<int>("-p", "UDP and TCP port", ArgumentArity.ExactlyOne, 53);
+        var upstreamOption =
+            setter.SetCommand<string>("-u", "URL of the upstream", ArgumentArity.ExactlyOne);
+        var portOption =
+            setter.SetCommand<int>("-p", "UDP and TCP port", ArgumentArity.ExactlyOne, 53);
         // TODO: Default: all local addresses.
-        var addressOption = setter.SetCommand<string>("-a", "literal IPv4 or IPv6 address ", ArgumentArity.ExactlyOne);
-        //TODO: filename entered as string, check if file exists
-        var zoneFileOption = setter.SetCommand<string>("-z", "Zone file",  ArgumentArity.OneOrMore);
-        var blockListFileOption = setter.SetCommand<string>("-b", "Block list",  ArgumentArity.OneOrMore);
-        var timeoutOption = setter.SetCommand<string>("-w", "Upstream timeout in whole seconds", ArgumentArity.ExactlyOne);
-        var insecureOption = setter.SetCommand<bool>("--insecure", "disable TLS certificate and hostname verification", ArgumentArity.Zero);
-
-        var parseResult = rootCommand.Parse(args);
-        // var blocklistFile = parseResult.GetValue(blockListFileOption)!;
+        var addressOption =
+            setter.SetCommand<string>("-a", "literal IPv4 or IPv6 address ", ArgumentArity.ExactlyOne);
+        var zoneFileOption =
+            setter.SetCommand<string[]>("-z", "Zone file",  ArgumentArity.OneOrMore, true);
+        var blockListFileOption =
+            setter.SetCommand<string[]>("-b", "Block list",  ArgumentArity.OneOrMore);
+        var timeoutOption =
+            setter.SetCommand<string>("-w", "Upstream timeout in whole seconds", ArgumentArity.ExactlyOne);
+        var insecureOption =
+            setter.SetCommand<bool>("--insecure", "disable TLS certificate and hostname verification", ArgumentArity.Zero);
         
-        rootCommand.Parse(args).InvokeAsync();
+        // parsed values
+        var parseResult = rootCommand.Parse(args);
+        var zonelistFiles = parseResult.GetValue(zoneFileOption);
+        var blocklistFiles = parseResult.GetValue(blockListFileOption);
+        var address = parseResult.GetValue(addressOption);
+        var port = parseResult.GetValue(portOption);
+        var upstream = parseResult.GetValue(upstreamOption);
+        var timeout = parseResult.GetValue(timeoutOption);
+        var insecure = parseResult.GetValue(insecureOption);
+        
+        // remove duplicit values from zone and block
+        if (zonelistFiles is not null)
+            zonelistFiles = zonelistFiles.Distinct().ToArray();
+        if (blocklistFiles is not null)
+            blocklistFiles = blocklistFiles.Distinct().ToArray();
+        
+        // block files save
+        var blockedDomains = new List<LinkedList<string>>();
+        if (blocklistFiles is not null)
+        {
+            var blockerRepository = new BlockerRepository();
+
+            foreach (var blocklistFile in blocklistFiles)
+            {
+                var domains = blockerRepository.SaveFile(blocklistFile);
+
+                if (domains is not null)
+                {
+                    blockedDomains.Add(domains);
+                }
+            }
+        }
+        
+        PrintBlock(blockedDomains);
+
+
+        // zone files save
+        ZoneRepository zoneRepository = new ZoneRepository();
+        List<ZoneFileArguments> zoneArgumentsArray = [];
+        foreach (var zonelistFile in zonelistFiles!)
+        {
+            zoneArgumentsArray.Add(zoneRepository.SaveFile(zonelistFile!));
+        }
+        
+        TcpSocketFactory tcpFactoryFactory = new TcpSocketFactory();
+        var tcpProduct = tcpFactoryFactory.CreateSocket();
+        tcpProduct.SetupSocket(address, port);
+        
+        UdpSocketFactory udpFactoryFactory = new UdpSocketFactory();
+        var udpProduct = udpFactoryFactory.CreateSocket();
+        udpProduct.SetupSocket(address, port);
+        
+        Task tcpTask = tcpProduct.StartReceive(tcpProduct.GetSocket(), blockedDomains, zoneArgumentsArray);
+        Task udpTask = udpProduct.StartReceive(udpProduct.GetSocket(), blockedDomains, zoneArgumentsArray);
+        await Task.WhenAll(tcpTask, udpTask);
+        
+        // await rootCommand.Parse(args).InvokeAsync();
         return 0;
+    }
+
+    private static void PrintBlock(List<LinkedList<string>> blockedDomains)
+    {
+        Console.Write("blocked: ");
+        foreach (var domains in blockedDomains)
+        {
+            foreach (var domain in domains)
+            {
+                Console.Write(domain + " ");
+            }
+            Console.WriteLine();
+        }
+        Console.WriteLine();
     }
 }
