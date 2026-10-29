@@ -61,8 +61,11 @@ public record QuestionRecord
     /// Question class
     /// </summary>
     public int Qclass { get; set; }
+
     /// <summary>
     /// Data byte-to-byte of <c>Question record</c>
     /// </summary>
     public byte[]? QuestionData { get; set; }
+    
+    public byte[]? QuestionNameData { get; set; }
 }

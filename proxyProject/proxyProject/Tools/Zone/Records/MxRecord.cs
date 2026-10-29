@@ -2,6 +2,10 @@ namespace proxyProject.Tools.Zone.Records;
 
 public record MxRecord : IZoneData
 {
-    public required string? Preference { get; set; } = null;
+    /// <summary>
+    ///  2 byte length
+    /// </summary>
+    public required int? Preference { get; set; } = null;
+    /// domain name
     public required string? Exchange { get; set; } = null;
 }
