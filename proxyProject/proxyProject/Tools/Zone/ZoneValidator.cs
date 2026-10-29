@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Net;
 using System.Text.RegularExpressions;
 using proxyProject.Tools.Zone.Records;
 
@@ -84,6 +85,10 @@ public static class ZoneValidator
 
     public static void StructureLines(string[] lines, ref ZoneFileArguments zoneFileArguments)
     {
+        Dictionary<string, int> dictionary = new()
+        { 
+            {"A", 1}, {"AAAA", 28}, {"MX", 15}, {"SOA", 6}, {"CNAME", 5}, {"NS", 2}
+        };
         foreach (var line in lines)
         {
             ZoneFileRowStruct row = new ZoneFileRowStruct();
@@ -105,7 +110,14 @@ public static class ZoneValidator
             
             if (Regex.IsMatch(items[0], "[a-z 0-9@]"))
             {
-                row.Owner = items[0];
+                if (items[0] == "@")
+                {
+                    row.Owner = zoneFileArguments.Origin;
+                }
+                else
+                {
+                    row.Owner = items[0] + "." + zoneFileArguments.Origin;
+                }
             }
 
             if (items.Contains("IN"))
@@ -117,10 +129,14 @@ public static class ZoneValidator
             {
                 row.Ttl = ttl;
             }
+            else
+            {
+                row.Ttl = zoneFileArguments.OriginTtl;
+            }
 
             if (items.Contains("SOA"))
             {
-                row.Type = "SOA";
+                row.Type = dictionary["SOA"];
                 SoaRecord soaRecord = new SoaRecord
                 {
                     MName = items[^7],
@@ -136,7 +152,7 @@ public static class ZoneValidator
 
             if (items.Contains("NS"))
             {
-                row.Type = "NS";
+                row.Type = dictionary["NS"];
                 DnsRecord dnsRecord = new DnsRecord
                 {
                     DnsName = items[^1]
@@ -146,36 +162,40 @@ public static class ZoneValidator
 
             if (items.Contains("A") || items.Contains("AAAA"))
             {
-                row.Type = "A";
+                row.Type = dictionary["A"];
                 if (items.Contains("AAAA"))
                 {
-                    row.Type = "AAAA";
+                    row.Type = dictionary["AAAA"];
                 }
-                
-                ARecord aRecord = new ARecord
+
+                if (IPAddress.TryParse(items[^1], out IPAddress? address))
                 {
-                    Address = items[^1]
-                };
-                row.RData = aRecord;
+                    ARecord aRecord = new ARecord
+                    {
+                        Address = address
+                    };
+                    row.RData = aRecord;
+                }
             }
 
             if (items.Contains("CNAME"))
             {
-                row.Type = "CNAME";
+                row.Type = dictionary["CNAME"];
                 CNameRecord cNameRecord = new CNameRecord
                 {
-                    CName = items[^1]
+                    CName = items[^1] + "." + zoneFileArguments.Origin
                 };
                 row.RData = cNameRecord;
             }
 
             if (items.Contains("MX"))
             {
-                row.Type = "MX";
+                row.Type = dictionary["MX"];
+                int.TryParse(items[^2], out int preference);
                 MxRecord record = new MxRecord
                 {
-                    Preference = items[^2],
-                    Exchange = items[^1]
+                    Preference = preference,
+                    Exchange = items[^1] + "." + zoneFileArguments.Origin
                 };
                 row.RData = record;
             }
