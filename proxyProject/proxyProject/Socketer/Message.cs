@@ -68,18 +68,16 @@ public static class Message
         }
         
         // CHECK #5 ---------------------------------------
-        string qnameValue = "";
-        int qtype = 0;
-        int qclass = 0;
         int startOffset = 0;
-        if (!CheckQuestionSection(buffer[HEADER_SECTION_BYTES..], ref qnameValue, ref qtype, ref qclass, ref startOffset))
+        QuestionRecord questionRecord = new QuestionRecord();
+        if (!CheckQuestionSection(buffer[HEADER_SECTION_BYTES..], ref questionRecord, ref startOffset))
         {
             queryRecord.ErrorNumber = RCodes.FORMERR;
             logger.LogMessage(sender, "-", -1, nameof(Verdicts.invalid), "FORMERR");
             return queryRecord;
         }
 
-        queryRecord.QuestionRecord = GetQuestionRecord(buffer[HEADER_SECTION_BYTES..]); // set question record and add data
+        queryRecord.QuestionRecord = questionRecord; // set question record and add data
 
         startOffset = HEADER_SECTION_BYTES + startOffset; // start offset is now pointing to Answer record if included
         
@@ -97,7 +95,7 @@ public static class Message
                 if (record.Type is OPT_RECORD_TYPE) // an OPT outside the additional section
                 {
                     queryRecord.ErrorNumber = RCodes.FORMERR;
-                    logger.LogMessage(sender, qnameValue, qtype, nameof(Verdicts.invalid), "FORMERR");
+                    logger.LogMessage(sender, questionRecord.Qname, questionRecord.Qtype, nameof(Verdicts.invalid), "FORMERR");
                     return queryRecord;
                 }
             }
@@ -113,7 +111,7 @@ public static class Message
                 if (record.Type is OPT_RECORD_TYPE) // an OPT outside the additional section 
                 {
                     queryRecord.ErrorNumber = RCodes.FORMERR;
-                    logger.LogMessage(sender, qnameValue, qtype, nameof(Verdicts.invalid), "FORMERR");
+                    logger.LogMessage(sender, questionRecord.Qname, questionRecord.Qtype, nameof(Verdicts.invalid), "FORMERR");
                     return queryRecord;
                 }
             }
@@ -138,7 +136,7 @@ public static class Message
                 {
                     queryRecord.GenerateOpt = false; // do not pass test 6, so no opt in additional record
                     queryRecord.ErrorNumber = RCodes.FORMERR;
-                    logger.LogMessage(sender, qnameValue, qtype, nameof(Verdicts.invalid), "FORMERR");
+                    logger.LogMessage(sender, questionRecord.Qname, questionRecord.Qtype, nameof(Verdicts.invalid), "FORMERR");
                     return queryRecord;
                 }
             }
@@ -147,27 +145,28 @@ public static class Message
        
         // flags are checked before parsing RR
         // CHECK #7 ---------------------------------------
-        if (qclass != QCLASS_IN)
+        if (questionRecord.Qclass != QCLASS_IN)
         {
             queryRecord.ErrorNumber = RCodes.NOTIMP;
-            logger.LogMessage(sender, qnameValue, qtype, nameof(Verdicts.invalid), "NOTIMP");
+            logger.LogMessage(sender, questionRecord.Qname, questionRecord.Qtype, nameof(Verdicts.invalid), "NOTIMP");
             return queryRecord;
         }
 
         // CHECK #8 ---------------------------------------
-        if (qtype == QTYPE_IXFR || qtype == QTYPE_AXFR) //TODO: otestovat u TCP AXFR
+        if (questionRecord.Qtype == QTYPE_IXFR || questionRecord.Qtype == QTYPE_AXFR) //TODO: otestovat u TCP AXFR
         {
             queryRecord.ErrorNumber = RCodes.REFUSED;
-            logger.LogMessage(sender, qnameValue, qtype, nameof(Verdicts.invalid), "REFUSED");
+            logger.LogMessage(sender, questionRecord.Qname, questionRecord.Qtype, nameof(Verdicts.invalid), "REFUSED");
             return queryRecord;
         }
         
         return queryRecord;
     }
-    
-    private static void ParseResourceRecords(byte[] buffer, ref int startOffset, ushort ancount, ref List<ResourceRecordRecord> answerRecords)
+
+    private static void ParseResourceRecords(byte[] buffer, ref int startOffset, ushort ancount,
+        ref List<ResourceRecordRecord> answerRecords)
     {
-        
+
         for (int currentRecordIndex = 0; currentRecordIndex < ancount; currentRecordIndex++)
         {
             var record = new ResourceRecordRecord();
@@ -196,6 +195,7 @@ public static class Message
                     indexLengthCurrent++;
                     break;
                 }
+
                 if (currentLabelLength >= 64)
                     throw new FormatException("Invalid label type.");
 
@@ -205,19 +205,21 @@ public static class Message
                 {
                     nameList.Add((char)buffer[indexLengthCurrent + i]);
                 }
+
                 nameList.Add('.');
                 indexLengthCurrent += currentLabelLength + 1; // +1 for the label-length byte
             }
+
             string name = pointerName ?? (
                 nameList.Count == 0
                     ? "."
                     : new string(nameList.ToArray(), 0, nameList.Count - 1));
             // string name = nameList.Count == 0 ? "." : new string(nameList.ToArray(), 0, nameList.Count - 1);
-            
+
             // get name length
             int nameLength = indexLengthCurrent - startOffset;
             startOffset = indexLengthCurrent;
-            
+
             record.Name = name;
             record.NameLength = nameLength;
             // resource record type
@@ -241,38 +243,7 @@ public static class Message
         }
     }
 
-    private static QuestionRecord GetQuestionRecord(byte[] buffer)
-    {
-        List<char> qnameList = new List<char>();
-        int indexLengthCurrent = 0;
-        while (true)
-        {
-            int currentLabelLength = buffer[indexLengthCurrent];
-            if (currentLabelLength == 0)
-            {
-                indexLengthCurrent++;
-                break;
-            }
-            for (int i = 1; i <= currentLabelLength; i++)
-            {
-                qnameList.Add((char)buffer[indexLengthCurrent + i]);
-            }
-            qnameList.Add('.');
-            indexLengthCurrent += currentLabelLength + 1; // +1 for the label-length byte
-        }
-        var qtype = BinaryPrimitives.ReadUInt16BigEndian(buffer.AsSpan(indexLengthCurrent, 2));
-        var qclass = BinaryPrimitives.ReadUInt16BigEndian(buffer.AsSpan(indexLengthCurrent + 2, 2));
-        var qnameValue = qnameList.Count == 0 ? "." : new string(qnameList.ToArray());
-        return new QuestionRecord()
-        {
-            Qname = qnameValue,
-            Qtype = qtype,
-            Qclass = qclass,
-            QuestionData = buffer[..(indexLengthCurrent + 4)],
-        };
-    }
-    
-    private static bool CheckQuestionSection(byte[] buffer, ref string qnameValue, ref int qtype, ref int qclass, ref int startOffset)
+    private static bool CheckQuestionSection(byte[] buffer, ref QuestionRecord questionRecord, ref int startOffset)
     {
         List<char> qnameList = new List<char>();
         int indexLengthCurrent = 0;
@@ -304,11 +275,13 @@ public static class Message
         }
         if (buffer.Length - indexLengthCurrent < 4)
             return false;
-        qtype = BinaryPrimitives.ReadUInt16BigEndian(buffer.AsSpan(indexLengthCurrent, 2));
-        qclass = BinaryPrimitives.ReadUInt16BigEndian(buffer.AsSpan(indexLengthCurrent + 2, 2));
-        startOffset = indexLengthCurrent + 4; // +4 because qtype and qclass must be skipped to get next start record index
         
-        qnameValue = qnameList.Count == 0 ? "." : new string(qnameList.ToArray());
+        questionRecord.QuestionNameData = buffer[..indexLengthCurrent]; // set question name as byte[] for reproducing in asnwer section
+        questionRecord.Qtype = BinaryPrimitives.ReadUInt16BigEndian(buffer.AsSpan(indexLengthCurrent, 2));
+        questionRecord.Qclass = BinaryPrimitives.ReadUInt16BigEndian(buffer.AsSpan(indexLengthCurrent + 2, 2));
+        startOffset = indexLengthCurrent + 4; // +4 because qtype and qclass must be skipped to get next start record index
+        questionRecord.QuestionData = buffer[..startOffset];
+        questionRecord.Qname = qnameList.Count == 0 ? "." : new string(qnameList.ToArray());
         return true;
     }
     
