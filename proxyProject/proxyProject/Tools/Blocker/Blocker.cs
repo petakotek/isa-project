@@ -1,8 +1,9 @@
+using System.Net;
 using System.Text.RegularExpressions;
 
 namespace proxyProject.Tools.Blocker;
 
-public class Blocker : IBlocker
+public class Blocker
 {
     public LinkedList<string> LoadBlockerDomain(string fileUrl)
     {
@@ -59,29 +60,22 @@ public class Blocker : IBlocker
     }
     private LinkedList<string> VerifyDomainName(LinkedList<string> validTokens)
     {
-        LinkedList<string> validTokensList = new LinkedList<string>();
-        int tokenMaxLength = 253;
-        
+        var validTokensList = new LinkedList<string>();
+        const int tokenMaxLength = 253;
+
         foreach (string token in validTokens)
         {
-            int tokenLength = token.Length;
-            // max length of entire token is less than 253 characters
-            // optional dot at the end is OK
-            if (String.CompareOrdinal(token[tokenLength - 1].ToString(), ".") == 0)
-            {
-                if (tokenLength + 1 > tokenMaxLength)
-                {
-                    continue;
-                }
+            if (string.IsNullOrWhiteSpace(token))
+                continue;
 
-                ProcessVerify(token.Remove(token.Length - 1), tokenMaxLength - 1, ref validTokensList);
-            }
-            else
-            {
-                ProcessVerify(token, tokenMaxLength, ref validTokensList);
-            }
-            // check for ipv6 address and max token length
+            string domain = token.EndsWith(".") ? token[..^1] : token;
+
+            if (domain.Length == 0 || domain.Length > tokenMaxLength)
+                continue;
+
+            ProcessVerify(domain, tokenMaxLength, ref validTokensList);
         }
+
         return validTokensList;
     }
 
@@ -122,8 +116,15 @@ public class Blocker : IBlocker
     }
     private bool CheckRegex(string label)
     {
-        Regex regex = new Regex("[A-Za-z0-9]+-_", RegexOptions.IgnoreCase);
-        return regex.IsMatch(label);
+        foreach (char c in label)
+        {
+            if (!(c >= 'a' && c <= 'z') || !(c >= 'A' && c <= 'Z') || !(c >= '0' && c <= '9') || c != '-' || c != '_')
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private bool CheckForBlockedDomain(string token)
@@ -147,18 +148,6 @@ public class Blocker : IBlocker
     
     private bool IsIpAdress(string token)
     {
-        Regex regex = new Regex("[0-9]", RegexOptions.IgnoreCase);
-        string[] labels = token.Split(".");
-        bool invalid = true;
-
-        foreach (var label in labels)
-        {
-            if (!regex.IsMatch(label))
-            {
-                invalid = false;
-            }
-        }
-        
-        return invalid;
+        return IPAddress.TryParse(token, out _);
     }
 }
