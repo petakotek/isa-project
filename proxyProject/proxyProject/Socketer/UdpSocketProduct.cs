@@ -1,16 +1,29 @@
 using System.Buffers.Binary;
 using System.Net;
 using System.Net.Sockets;
+using System.Text;
 using proxyProject.Debug;
 using proxyProject.Enums;
 using proxyProject.Tools.Zone;
+using proxyProject.Tools.Zone.Records;
 
 namespace proxyProject.Socketer;
 
 public class UdpSocketProduct : ISocketProduct
 {
+    private static readonly ushort OPT_TYPE = 41;
+    
+    private static readonly Dictionary<int, string> Dictionary = new()
+    {
+        {1, "A"}, {28, "AAAA"}, {15, "MX"}, {6, "SOA"}, {5, "CNAME"}, {2 , "NS"}
+    };
+    private static readonly Dictionary<string, int> DictionaryRev = new()
+    {
+        {"A", 1}, {"AAAA", 28}, {"MX", 15}, {"SOA", 6}, {"CNAME", 5}, {"NS", 5}
+    };
+    
     private Socket? _socket;
-    private Logger logger = new Logger();
+    private readonly Logger _logger = new();
     public void SetupSocket(string? address, int port)
     {
         bool dualStack = false;
@@ -89,16 +102,15 @@ public class UdpSocketProduct : ISocketProduct
                         await ParseResponse(socket, cancellationToken, query, result);
                         continue;
                     }
-
+                    
                     if (blockedDomains is not null)
                     {
                         await CheckBlockedDomains(socket, result, query, blockedDomains, cancellationToken);
-                        continue;
                     }
-
+                    Console.WriteLine("reach it here");
                     if (zoneArguments is not null)
                     {
-                        continue;
+                        await CheckLoadedZones(socket, result, query, zoneArguments, cancellationToken);
                     }
                 }
                 catch (OperationCanceledException)
@@ -115,6 +127,320 @@ public class UdpSocketProduct : ISocketProduct
         }
     }
 
+    private async Task CheckLoadedZones(Socket socket, SocketReceiveFromResult result, QueryRecord query,
+        List<ZoneFileArguments> zoneArguments, CancellationToken cancellationToken)
+    {
+        string questionName = query.QuestionRecord!.Qname;
+        int questionType = query.QuestionRecord!.Qtype;
+        foreach (var zoneArgument in zoneArguments)
+        {
+            var row = zoneArgument.Rows[questionName].FirstOrDefault(type => type.Type == questionType);
+            if (row is not null)
+            {
+                await GenerateLocalResponse(socket, row, query, result, cancellationToken, zoneArgument, zoneArguments);
+                return;
+            }
+            // is it CNAME?
+            row = zoneArgument.Rows[questionName].FirstOrDefault();
+            if (row is not null)
+            {
+                if (row.Type == DictionaryRev["CNAME"])
+                {
+                    await GenerateLocalResponse(socket, row, query, result, cancellationToken, zoneArgument, zoneArguments, isCname: true);
+                    return;
+                }
+            }
+            // if origin math the end of question name, then SOA is printed
+            if (questionName.EndsWith("." + zoneArgument.Origin, StringComparison.OrdinalIgnoreCase))
+            {
+                Console.WriteLine("should be generated SOA answer");
+                var soaRow = zoneArgument.Rows[zoneArgument.Origin!].FirstOrDefault(type => type.Type == DictionaryRev["SOA"]);
+                if (soaRow is not null)
+                {
+                    await GenerateLocalResponse(socket, soaRow, query, result, cancellationToken, zoneArgument, zoneArguments, soaOnly: true);
+                    return;
+                }
+            }
+        }
+    }
+
+    private byte[] BuildHeaderAndFlags(int rCode, bool isLocal, QueryRecord query)
+    {
+        byte[] header = new byte[12];
+        BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(0, 2), query.HeaderRecord!.HeaderId);
+        int rcode = rCode;
+        
+        int qr = 1;
+        int opcode = query.HeaderRecord.OpCode;
+        int rd = query.HeaderRecord.RdFlag;
+        int cd = query.HeaderRecord.CdFlag;
+        int ra = 1;
+        int ad = 0, z = 0, aa = 0;
+        if (isLocal)
+        {
+            aa = 1;
+        }
+        ushort flags = (ushort)(
+            (qr << 15)      |
+            (opcode << 11)  |
+            (rd << 8)       |
+            (ra << 7)       |
+            (z << 6)        |
+            (ad << 5)       |
+            (cd << 4)       |
+            (aa << 10)      |
+            rcode
+        );
+        BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(2, 2), flags);
+        return header;
+    }
+
+    private async Task GenerateLocalResponse(Socket socket, ZoneFileRowStruct row, QueryRecord query,
+        SocketReceiveFromResult result, CancellationToken cancellationToken, ZoneFileArguments zoneFile,
+        List<ZoneFileArguments> zoneArguments,
+        bool soaOnly = false, bool isCname = false)
+    {
+        bool nameExists = false;
+        // headerID + flags
+        byte[] header;
+        if (soaOnly)
+        {
+            if (zoneFile.Rows[query.QuestionRecord!.Qname].FirstOrDefault() != null)
+            {
+                nameExists = true;
+                // name exists
+                header = BuildHeaderAndFlags(rCode: (int)RCodes.NOERROR, isLocal: true, query);
+            }
+            else
+            {
+                header = BuildHeaderAndFlags(rCode: (int)RCodes.NXDOMAIN, isLocal: true, query);
+            }
+        }
+        else
+        {
+            header = BuildHeaderAndFlags(rCode: 0, isLocal: true, query);
+        }
+
+        byte[] optRecord = [];
+        if (query.GenerateOpt)
+        {
+            BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(10, 2),
+                query.HeaderRecord!.ArCount); // Additional count
+            optRecord = CreateOptRecord();
+        }
+
+        byte[] answers = [];
+        int answersCount = 0;
+        byte[] authorities = [];
+        int authoritiesCount = 0;
+        if (isCname)
+        {
+            bool generateSoa = false;
+            ICollection<string> visitedNames = new List<string>();
+            answers = GetCNameAnswers(row, query, result, zoneFile, zoneArguments, ref answersCount, 0);
+        }
+        else
+        {
+            if (soaOnly)
+            {
+                authorities = GenerateRRecords(row, zoneFile, query, ref authoritiesCount, isSoa: true);
+                if (nameExists)
+                {
+                    _logger.LogMessage(result.RemoteEndPoint, query.QuestionRecord.Qname, query.QuestionRecord.Qtype,
+                        nameof(Verdicts.local), "NOERROR");
+                }
+                else
+                {
+                    _logger.LogMessage(result.RemoteEndPoint, query.QuestionRecord.Qname, query.QuestionRecord.Qtype,
+                        nameof(Verdicts.local), "NXDOMAIN");
+                }
+            }
+            else
+            {
+                answers = GenerateRRecords(row, zoneFile, query, ref answersCount);
+            }
+        }
+        
+        BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(6, 2), (ushort)answersCount); // Answer count
+        BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(8, 2), (ushort)authoritiesCount); // Authority count
+        
+        BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(4, 2), query.HeaderRecord!.QdCount); // Question count
+        
+        byte[] response = header
+            .Concat(query.QuestionRecord!.QuestionData!)
+            .Concat(answers)
+            .Concat(authorities)
+            .Concat(optRecord)
+            .ToArray();
+        
+        await socket.SendToAsync(
+            response.AsMemory(),
+            SocketFlags.None,
+            result.RemoteEndPoint,
+            cancellationToken);
+    }
+
+    private byte[] GetCNameAnswers(ZoneFileRowStruct row, QueryRecord query,
+        SocketReceiveFromResult result, ZoneFileArguments zoneFile, List<ZoneFileArguments> zoneArguments, ref int answersCount, int hop)
+    {
+        byte[] answers;
+        answers = GenerateRRecords(row, zoneFile, query, ref answersCount);
+        hop = 1;
+        while (true)
+        {
+            if (hop >= 8)
+            {
+                _logger.LogMessage(result.RemoteEndPoint, query.QuestionRecord!.Qname, query.QuestionRecord.Qtype,
+                    nameof(Verdicts.local), "NXDOMAIN");
+                break;
+            }
+            byte[] currentAnswer = [];
+            string cname = ((CNameRecord)row.RData!).CName;
+            var rowToCheck = zoneFile.Rows[cname].FirstOrDefault(type => type.Type == query.QuestionRecord!.Qtype);
+            if (rowToCheck is null) // current CNAME record doesnt have type I want (A, AAAA etc.)
+            {
+                rowToCheck = zoneFile.Rows[cname].FirstOrDefault();
+                if (rowToCheck is not null)
+                {
+                    currentAnswer = GenerateRRecords(rowToCheck, zoneFile, query, ref answersCount);
+                    answers = answers.Concat(currentAnswer).ToArray();
+                    if (rowToCheck.Type == DictionaryRev["CNAME"])
+                    {
+                        row = rowToCheck;
+                        hop++;
+                        continue;
+                    }
+                }
+                else
+                {
+                    // CNAME should be in other file
+                    foreach (var zoneArgument in zoneArguments)
+                    {
+                        var r = zoneArgument.Rows[cname].FirstOrDefault();
+                        if (r is not null)
+                        {
+                            
+                        }
+                    }
+                }
+                break; // not found
+            }
+            currentAnswer = GenerateRRecords(rowToCheck, zoneFile, query, ref answersCount);
+            answers = answers.Concat(currentAnswer).ToArray();
+            _logger.LogMessage(result.RemoteEndPoint, query.QuestionRecord!.Qname, query.QuestionRecord.Qtype,
+                nameof(Verdicts.local), "NOERROR");
+            break;
+        }
+
+        return answers;
+    }
+
+    private byte[] GenerateRRecords(ZoneFileRowStruct row, ZoneFileArguments zoneFile, QueryRecord query,
+        ref int answersCount, bool isSoa = false)
+    {
+        // getting name for answer or authority
+        byte[] name = EncodeDnsName(row.Owner);
+        int offset = name.Length;
+        ushort type = (ushort)row.Type;
+        ushort qClass = 1; // IN
+        
+        byte[] rdata = GetRData(row.RData);
+        ushort rdlen = (ushort)rdata.Length;
+
+        byte[] rRecord = new byte[offset + 10 + rdlen];
+        
+        name.CopyTo(rRecord, 0); // name set
+        BinaryPrimitives.WriteUInt16BigEndian(rRecord.AsSpan(offset, 2), type);
+        offset += 2;
+        BinaryPrimitives.WriteUInt16BigEndian(rRecord.AsSpan(offset, 2), qClass);
+        offset += 2;
+        
+        uint ttl = row.Ttl;
+        if (isSoa)
+            ttl = Math.Min(row.Ttl, ((SoaRecord)row.RData!).Minimum);
+        
+        BinaryPrimitives.WriteUInt32BigEndian(rRecord.AsSpan(offset, 4), ttl);
+        offset += 4;
+        BinaryPrimitives.WriteUInt16BigEndian(rRecord.AsSpan(offset, 2), rdlen);
+        offset += 2;
+        rdata.CopyTo(rRecord, offset);
+        answersCount++;
+        
+        return rRecord;
+    }
+
+    private byte[] GetRData(IZoneData? rowRData) => rowRData switch
+    {
+        ARecord aRecord => aRecord.Address.GetAddressBytes(),
+        CNameRecord cRecord => EncodeDnsName(cRecord.CName),
+        DnsRecord dnsRecord => EncodeDnsName(dnsRecord.DnsName),
+        MxRecord mxRecord => EncodeMxRData(mxRecord),
+        SoaRecord soaRecord => GetSoaRDataFormat(soaRecord),
+        null => throw new ArgumentNullException(nameof(rowRData)),
+        _ => throw new ArgumentOutOfRangeException(nameof(rowRData), rowRData, null)
+    };
+
+    private byte[] GetSoaRDataFormat(SoaRecord soaRecord)
+    {
+        int offset = 0;
+        byte[] mName = EncodeDnsName(soaRecord.MName);
+        byte[] rName = EncodeDnsName(soaRecord.Rname);
+        
+        byte[] soaAnswer = new byte[rName.Length + mName.Length + 20];
+        mName.CopyTo(soaAnswer, offset);
+        offset += mName.Length;
+        rName.CopyTo(soaAnswer, offset);
+        offset += rName.Length;
+        BinaryPrimitives.WriteUInt32BigEndian(soaAnswer.AsSpan(offset, 4), soaRecord.Serial);
+        offset += 4;
+        BinaryPrimitives.WriteUInt32BigEndian(soaAnswer.AsSpan(offset, 4), soaRecord.Refresh);
+        offset += 4;
+        BinaryPrimitives.WriteUInt32BigEndian(soaAnswer.AsSpan(offset, 4), soaRecord.Retry);
+        offset += 4;
+        BinaryPrimitives.WriteUInt32BigEndian(soaAnswer.AsSpan(offset, 4), soaRecord.Expire);
+        offset += 4;
+        BinaryPrimitives.WriteUInt32BigEndian(soaAnswer.AsSpan(offset, 4), soaRecord.Minimum);
+        return soaAnswer;
+    }
+
+    private byte[] EncodeMxRData(MxRecord record)
+    {
+        ushort preference = record.Preference;
+        byte[] exchange = EncodeDnsName(record.Exchange);
+        byte[] rdata = new byte[2 + exchange.Length];
+
+        BinaryPrimitives.WriteUInt16BigEndian(rdata.AsSpan(0, 2), preference);
+
+        exchange.CopyTo(rdata, 2);
+        return rdata;
+    }
+    
+    private byte[] EncodeDnsName(string domain)
+    {
+        if (domain == ".")
+            return new byte[] { 0 };
+
+        string name = domain.EndsWith(".") ? domain[..^1] : domain;
+        using var output = new MemoryStream();
+
+        foreach (string label in name.Split('.'))
+        {
+            if (label.Length is < 1 or > 63 || label.Any(c => c > 127))
+                throw new ArgumentException("Invalid DNS label.");
+
+            byte[] bytes = Encoding.ASCII.GetBytes(label);
+            output.WriteByte((byte)bytes.Length);
+            output.Write(bytes, 0, bytes.Length);
+        }
+
+        output.WriteByte(0);
+
+        if (output.Length > 255)
+            throw new ArgumentException("DNS name exceeds 255 bytes.");
+
+        return output.ToArray();
+    }
+    
     private async Task ParseResponse(Socket socket, CancellationToken cancellationToken, QueryRecord query,
         SocketReceiveFromResult result)
     {
@@ -142,28 +468,7 @@ public class UdpSocketProduct : ISocketProduct
 
     private byte[] GenerateErrorResponse(RCodes error, QueryRecord query)
     {
-        // invalid and NOTIMP v 3
-        byte[] header = new byte[12];
-        BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(0, 2), query.HeaderRecord!.HeaderId);
-        int rcode = (int)error;
-        
-        int qr = 1;
-        int opcode = query.HeaderRecord.OpCode;
-        int rd = query.HeaderRecord.RdFlag;
-        int cd = query.HeaderRecord.CdFlag;
-        int ra = 1;
-        int ad = 0, z = 0;
-        ushort flags = (ushort)(
-            (qr << 15)      | // set QR to 1
-            (opcode << 11)  | // set opcode
-            (rd << 8)       |
-            (ra << 7)       |
-            (z << 6)        |
-            (ad << 5)       |
-            (cd << 4)       |
-            rcode
-        );
-        BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(2, 2), flags);
+        byte[] header = BuildHeaderAndFlags(rCode: (int)error, isLocal: false, query);
         if (query.QuestionRecord is null) // if there is no question parsed, QDcount muset be zero
         {
             BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(4, 2), 0);
@@ -216,7 +521,7 @@ public class UdpSocketProduct : ISocketProduct
                 if (!matches)
                     continue;
 
-                logger.LogMessage(result.RemoteEndPoint, query.QuestionRecord.Qname, query.QuestionRecord.Qtype,
+                _logger.LogMessage(result.RemoteEndPoint, query.QuestionRecord.Qname, query.QuestionRecord.Qtype,
                     nameof(Verdicts.blocked), "NXDOMAIN");
 
                 byte[] response =
@@ -236,7 +541,7 @@ public class UdpSocketProduct : ISocketProduct
     private static byte[] CreateOptRecord(ushort udpPayloadSize = 1232)
     {
         byte[] opt = new byte[11];
-        BinaryPrimitives.WriteUInt16BigEndian(opt.AsSpan(1, 2), 41);
+        BinaryPrimitives.WriteUInt16BigEndian(opt.AsSpan(1, 2), OPT_TYPE);
         BinaryPrimitives.WriteUInt16BigEndian(opt.AsSpan(3, 2), udpPayloadSize);
         return opt;
     }
