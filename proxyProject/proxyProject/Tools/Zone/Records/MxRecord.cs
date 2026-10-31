@@ -5,7 +5,7 @@ public record MxRecord : IZoneData
     /// <summary>
     ///  2 byte length
     /// </summary>
-    public required int? Preference { get; set; } = null;
+    public required ushort Preference { get; set; }
     /// domain name
-    public required string? Exchange { get; set; } = null;
+    public required string Exchange { get; set; }
 }

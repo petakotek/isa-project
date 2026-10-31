@@ -1,5 +1,5 @@
 using System.Net.Sockets;
-using proxyProject.Tools.Zone;
+using proxyProject.Tools.Zone.Records;
 
 namespace proxyProject.Socketer;
 
