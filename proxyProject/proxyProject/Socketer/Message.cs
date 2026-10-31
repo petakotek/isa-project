@@ -157,7 +157,6 @@ public static class Message
         {
             queryRecord.ErrorNumber = RCodes.REFUSED;
             logger.LogMessage(sender, questionRecord.Qname, questionRecord.Qtype, nameof(Verdicts.invalid), "REFUSED");
-            return queryRecord;
         }
         
         return queryRecord;
