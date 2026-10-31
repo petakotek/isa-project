@@ -80,12 +80,12 @@ public class UdpSocketProduct : ISocketProduct
 
             if (socket.AddressFamily == AddressFamily.InterNetworkV6 && socket.DualMode)
             {
-                await Console.Error.WriteLineAsync($"Listening on 0.0.0.0:{local.Port}");
-                await Console.Error.WriteLineAsync($"Listening on {local}");
+                await Console.Error.WriteLineAsync($"listening on 0.0.0.0:{local.Port}");
+                await Console.Error.WriteLineAsync($"listening on {local}");
             }
             else
             {
-                await Console.Error.WriteLineAsync($"Listening on {local}");
+                await Console.Error.WriteLineAsync($"listening on {local}");
             }
             
             while (true)
@@ -134,21 +134,28 @@ public class UdpSocketProduct : ISocketProduct
     {
         byte[] response = [];
         string questionName = query.QuestionRecord!.Qname;
-        foreach (var zoneArgument in zoneArguments)
+        
+        var zoneFile = zoneArguments
+            .Where(zone => questionName.Equals(zone.Origin, StringComparison.OrdinalIgnoreCase)
+                           || questionName.EndsWith("." + zone.Origin, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(zone => zone.Origin!.Length).FirstOrDefault();
+
+        if (zoneFile is not null)
         {
-            var row = zoneArgument.Rows[questionName].FirstOrDefault(); // jmeno na ktere se dotazuju tak existuje
-            if (row is not null)
-            {
-                response = GenerateLocalResponse(query, result, zoneArgument, zoneArguments);
-                break;
-            }
-            // if origin math the end of question name, then SOA is printed
-            if (questionName.EndsWith("." + zoneArgument.Origin, StringComparison.OrdinalIgnoreCase))
-            {
-                response = GenerateLocalResponse(query, result, zoneArgument, zoneArguments);
-                break;
-            }
+            response = GenerateLocalResponse(query, result, zoneFile, zoneArguments);
         }
+            // var row = zoneArgument.Rows[questionName].FirstOrDefault(); // jmeno na ktere se dotazuju tak existuje
+            // if (row is not null)
+            // {
+            //     response = GenerateLocalResponse(query, result, zoneArgument, zoneArguments);
+            //     break;
+            // }
+            // // if origin math the end of question name, then SOA is printed
+            // if (questionName.EndsWith("." + zoneArgument.Origin, StringComparison.OrdinalIgnoreCase))
+            // {
+            //     response = GenerateLocalResponse(query, result, zoneArgument, zoneArguments);
+            //     break;
+            // }
 
         if (response.Length >= 12)
         {
@@ -241,7 +248,6 @@ public class UdpSocketProduct : ISocketProduct
         
         if (!answerEveryType && nameExists && row!.Type == DictionaryRev["CNAME"] && query.QuestionRecord.Qtype != DictionaryRev["CNAME"])
         {
-            Console.WriteLine("should visited all");
             var visitedNames = new HashSet<string>();
             answers = answers.Concat(GetCNameAnswers(row, query, zoneFile, ref answersCount, 1,
                 zoneArguments, ref nameExists, ref addSoa, ref visitedNames)).ToArray();
@@ -252,7 +258,6 @@ public class UdpSocketProduct : ISocketProduct
             row = record;
             if (nameExists && row.Type == DictionaryRev["CNAME"] && query.QuestionRecord.Qtype != DictionaryRev["CNAME"])
             {
-                Console.WriteLine("should visited all");
                 var visitedNames = new HashSet<string>();
                 answers = answers.Concat(GetCNameAnswers(row, query, zoneFile, ref answersCount, 1,
                     zoneArguments, ref nameExists, ref addSoa, ref visitedNames)).ToArray();
@@ -264,7 +269,7 @@ public class UdpSocketProduct : ISocketProduct
         }
         
         
-        if (addSoa)
+        if (addSoa || answers.Length == 0)
         {
             Console.WriteLine("add soa is true");
             var soaRow = zoneFile.Rows[zoneFile.Origin!].FirstOrDefault(type => type.Type == DictionaryRev["SOA"]);
