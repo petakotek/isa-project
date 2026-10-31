@@ -56,7 +56,7 @@ public record QuestionRecord
     /// <summary>
     /// Question type
     /// </summary>
-    public int Qtype { get; set; }
+    public ushort Qtype { get; set; }
     /// <summary>
     /// Question class
     /// </summary>
