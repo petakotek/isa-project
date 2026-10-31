@@ -130,38 +130,35 @@ public class UdpSocketProduct : ISocketProduct
     private async Task CheckLoadedZones(Socket socket, SocketReceiveFromResult result, QueryRecord query,
         List<ZoneFileArguments> zoneArguments, CancellationToken cancellationToken)
     {
+        byte[] response = [];
         string questionName = query.QuestionRecord!.Qname;
         int questionType = query.QuestionRecord!.Qtype;
         foreach (var zoneArgument in zoneArguments)
         {
-            var row = zoneArgument.Rows[questionName].FirstOrDefault(type => type.Type == questionType);
+            var row = zoneArgument.Rows[questionName].FirstOrDefault(); // jmeno na ktere se dotazuju tak existuje
             if (row is not null)
             {
-                await GenerateLocalResponse(socket, row, query, result, cancellationToken, zoneArgument, zoneArguments);
-                return;
-            }
-            // is it CNAME?
-            row = zoneArgument.Rows[questionName].FirstOrDefault();
-            if (row is not null)
-            {
-                if (row.Type == DictionaryRev["CNAME"])
-                {
-                    await GenerateLocalResponse(socket, row, query, result, cancellationToken, zoneArgument, zoneArguments, isCname: true);
-                    return;
-                }
+                response = GenerateLocalResponse(query, result, zoneArgument, zoneArguments);
+                break;
             }
             // if origin math the end of question name, then SOA is printed
             if (questionName.EndsWith("." + zoneArgument.Origin, StringComparison.OrdinalIgnoreCase))
             {
                 Console.WriteLine("should be generated SOA answer");
                 var soaRow = zoneArgument.Rows[zoneArgument.Origin!].FirstOrDefault(type => type.Type == DictionaryRev["SOA"]);
+                Console.WriteLine(soaRow.Owner);
                 if (soaRow is not null)
                 {
-                    await GenerateLocalResponse(socket, soaRow, query, result, cancellationToken, zoneArgument, zoneArguments, soaOnly: true);
-                    return;
+                    response = GenerateLocalResponse(query, result, zoneArgument, zoneArguments);
+                    break;
                 }
             }
         }
+        await socket.SendToAsync(
+            response.AsMemory(),
+            SocketFlags.None,
+            result.RemoteEndPoint,
+            cancellationToken);
     }
 
     private byte[] BuildHeaderAndFlags(int rCode, bool isLocal, QueryRecord query)
@@ -195,30 +192,27 @@ public class UdpSocketProduct : ISocketProduct
         return header;
     }
 
-    private async Task GenerateLocalResponse(Socket socket, ZoneFileRowStruct row, QueryRecord query,
-        SocketReceiveFromResult result, CancellationToken cancellationToken, ZoneFileArguments zoneFile,
-        List<ZoneFileArguments> zoneArguments,
-        bool soaOnly = false, bool isCname = false)
+    private byte[] GenerateLocalResponse(QueryRecord query, SocketReceiveFromResult result, ZoneFileArguments zoneFile,
+        List<ZoneFileArguments> zoneArguments)
     {
         bool nameExists = false;
+        bool addSoa = false;
+        
+        ZoneFileRowStruct? row = zoneFile.Rows[query.QuestionRecord!.Qname].FirstOrDefault();
+        
         // headerID + flags
         byte[] header;
-        if (soaOnly)
+        if (row != null)
         {
-            if (zoneFile.Rows[query.QuestionRecord!.Qname].FirstOrDefault() != null)
-            {
-                nameExists = true;
-                // name exists
-                header = BuildHeaderAndFlags(rCode: (int)RCodes.NOERROR, isLocal: true, query);
-            }
-            else
-            {
-                header = BuildHeaderAndFlags(rCode: (int)RCodes.NXDOMAIN, isLocal: true, query);
-            }
-        }
-        else
-        {
+            nameExists = true;
+            // name exists
             header = BuildHeaderAndFlags(rCode: 0, isLocal: true, query);
+        }
+        else // I know I should add SOA
+        {
+            Console.WriteLine("does not exists");
+            addSoa = true;
+            header = BuildHeaderAndFlags(rCode: (int)RCodes.NXDOMAIN, isLocal: true, query);
         }
 
         byte[] optRecord = [];
@@ -233,37 +227,38 @@ public class UdpSocketProduct : ISocketProduct
         int answersCount = 0;
         byte[] authorities = [];
         int authoritiesCount = 0;
-        if (isCname)
+        if (nameExists && row!.Type == DictionaryRev["CNAME"])
         {
-            bool generateSoa = false;
-            ICollection<string> visitedNames = new List<string>();
-            answers = GetCNameAnswers(row, query, result, zoneFile, zoneArguments, ref answersCount, 0);
+            var visitedNames = new HashSet<string>();
+            answers = GetCNameAnswers(row, query, zoneFile, ref answersCount, 1,
+                zoneArguments, ref nameExists, ref addSoa, ref visitedNames);
         }
         else
         {
-            if (soaOnly)
-            {
-                authorities = GenerateRRecords(row, zoneFile, query, ref authoritiesCount, isSoa: true);
-                if (nameExists)
-                {
-                    _logger.LogMessage(result.RemoteEndPoint, query.QuestionRecord.Qname, query.QuestionRecord.Qtype,
-                        nameof(Verdicts.local), "NOERROR");
-                }
-                else
-                {
-                    _logger.LogMessage(result.RemoteEndPoint, query.QuestionRecord.Qname, query.QuestionRecord.Qtype,
-                        nameof(Verdicts.local), "NXDOMAIN");
-                }
-            }
-            else
-            {
-                answers = GenerateRRecords(row, zoneFile, query, ref answersCount);
-            }
+            if (row is not null)
+                answers = GenerateRRecords(row!, zoneFile, query, ref answersCount);
+        }
+        
+        if (addSoa)
+        {
+            Console.WriteLine("add soa is true");
+            var soaRow = zoneFile.Rows[zoneFile.Origin!].FirstOrDefault(type => type.Type == DictionaryRev["SOA"]);
+            authorities = GenerateRRecords(soaRow!, zoneFile, query, ref authoritiesCount, isSoa: true);
+        }
+        
+        if (nameExists)
+        {
+            _logger.LogMessage(result.RemoteEndPoint, query.QuestionRecord.Qname, query.QuestionRecord.Qtype,
+                nameof(Verdicts.local), "NOERROR");
+        }
+        else
+        {
+            _logger.LogMessage(result.RemoteEndPoint, query.QuestionRecord.Qname, query.QuestionRecord.Qtype,
+                nameof(Verdicts.local), "NXDOMAIN");
         }
         
         BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(6, 2), (ushort)answersCount); // Answer count
         BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(8, 2), (ushort)authoritiesCount); // Authority count
-        
         BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(4, 2), query.HeaderRecord!.QdCount); // Question count
         
         byte[] response = header
@@ -273,25 +268,21 @@ public class UdpSocketProduct : ISocketProduct
             .Concat(optRecord)
             .ToArray();
         
-        await socket.SendToAsync(
-            response.AsMemory(),
-            SocketFlags.None,
-            result.RemoteEndPoint,
-            cancellationToken);
+        return response;
     }
 
-    private byte[] GetCNameAnswers(ZoneFileRowStruct row, QueryRecord query,
-        SocketReceiveFromResult result, ZoneFileArguments zoneFile, List<ZoneFileArguments> zoneArguments, ref int answersCount, int hop)
+    private byte[] GetCNameAnswers(ZoneFileRowStruct row, QueryRecord query, ZoneFileArguments? zoneFile,
+        ref int answersCount, int hop, List<ZoneFileArguments> zoneArguments, ref bool nameExists, ref bool addSoa,
+        ref HashSet<string> visitedNames)
     {
         byte[] answers;
         answers = GenerateRRecords(row, zoneFile, query, ref answersCount);
-        hop = 1;
+        visitedNames.Add(row.Owner);
         while (true)
         {
             if (hop >= 8)
             {
-                _logger.LogMessage(result.RemoteEndPoint, query.QuestionRecord!.Qname, query.QuestionRecord.Qtype,
-                    nameof(Verdicts.local), "NXDOMAIN");
+                // uz jsem dosahl 8 hopu, dal nemohu a v mezicase jsem nenarazil na nenalezene jmeno
                 break;
             }
             byte[] currentAnswer = [];
@@ -302,38 +293,88 @@ public class UdpSocketProduct : ISocketProduct
                 rowToCheck = zoneFile.Rows[cname].FirstOrDefault();
                 if (rowToCheck is not null)
                 {
-                    currentAnswer = GenerateRRecords(rowToCheck, zoneFile, query, ref answersCount);
-                    answers = answers.Concat(currentAnswer).ToArray();
                     if (rowToCheck.Type == DictionaryRev["CNAME"])
                     {
+                        if (visitedNames.Contains(rowToCheck.Owner))
+                        {
+                            break; // cycle
+                        }
+                        currentAnswer = GenerateRRecords(rowToCheck, zoneFile, query, ref answersCount);
+                        answers = answers.Concat(currentAnswer).ToArray();
+                        visitedNames.Add(rowToCheck.Owner);
                         row = rowToCheck;
                         hop++;
                         continue;
                     }
+                    addSoa = true;
+                    break;
                 }
-                else
+                // pokusit se najit zaznam v jinem zone souboru: udelat nejakou metodu, ktera vrati ten soubor a potom poslat znovu do GetCNameAnswers
+                zoneFile = GetZoneFileWhereName(cname, zoneArguments);
+                if (zoneFile == null)
                 {
-                    // CNAME should be in other file
-                    foreach (var zoneArgument in zoneArguments)
-                    {
-                        var r = zoneArgument.Rows[cname].FirstOrDefault();
-                        if (r is not null)
-                        {
-                            
-                        }
-                    }
+                    addSoa = true;
+                    nameExists = false;
+                    break; // not found
                 }
+
+                cname += '.';
+                rowToCheck = zoneFile.Rows[cname].FirstOrDefault();
+                // Console.WriteLine(rowToCheck.Owner);
+                if (rowToCheck.Type == query.QuestionRecord!.Qtype)
+                {
+                    if (visitedNames.Contains(rowToCheck.Owner))
+                    {
+                        break; // cycle
+                    }
+                    currentAnswer = GenerateRRecords(rowToCheck, zoneFile, query, ref answersCount);
+                    answers = answers.Concat(currentAnswer).ToArray();
+                    break;
+                }
+                if (rowToCheck.Type == DictionaryRev["CNAME"])
+                {
+                    if (visitedNames.Contains(rowToCheck.Owner))
+                    {
+                        break; // cycle
+                    }
+                    currentAnswer = GenerateRRecords(rowToCheck, zoneFile, query, ref answersCount);
+                    answers = answers.Concat(currentAnswer).ToArray();
+                    visitedNames.Add(rowToCheck.Owner);
+                    row = rowToCheck;
+                    hop++;
+                    continue;
+                }
+                addSoa = true;
                 break; // not found
+            }
+            if (visitedNames.Contains(rowToCheck.Owner))
+            {
+                break; // cycle
             }
             currentAnswer = GenerateRRecords(rowToCheck, zoneFile, query, ref answersCount);
             answers = answers.Concat(currentAnswer).ToArray();
-            _logger.LogMessage(result.RemoteEndPoint, query.QuestionRecord!.Qname, query.QuestionRecord.Qtype,
-                nameof(Verdicts.local), "NOERROR");
             break;
         }
 
         return answers;
     }
+
+    private ZoneFileArguments? GetZoneFileWhereName(string cname, List<ZoneFileArguments> zoneArguments)
+    {
+        cname += '.';
+        Console.WriteLine("current cname: " + cname);
+        foreach (var zoneArgument in zoneArguments)
+        {
+            if (zoneArgument.Rows[cname].FirstOrDefault() != null)
+            {
+                Console.WriteLine("found");
+                return zoneArgument;
+            }
+        }
+
+        return null;
+    }
+
 
     private byte[] GenerateRRecords(ZoneFileRowStruct row, ZoneFileArguments zoneFile, QueryRecord query,
         ref int answersCount, bool isSoa = false)
