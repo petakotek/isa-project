@@ -107,13 +107,13 @@ public class UdpSocketProduct : ISocketProduct
                     {
                         await CheckBlockedDomains(socket, result, query, blockedDomains, cancellationToken);
                     }
-                    Console.WriteLine("reach it here");
                     if (zoneArguments is not null)
                     {
-                        Console.WriteLine("stepping inside");
                         await CheckLoadedZones(socket, result, query, zoneArguments, cancellationToken);
-                        continue;
                     }
+
+                    Console.WriteLine("should be sent to upstream");
+                    // await SendToUpstream() // TODO
                 }
                 catch (OperationCanceledException)
                     when (cancellationToken.IsCancellationRequested)
@@ -144,18 +144,6 @@ public class UdpSocketProduct : ISocketProduct
         {
             response = GenerateLocalResponse(query, result, zoneFile, zoneArguments);
         }
-            // var row = zoneArgument.Rows[questionName].FirstOrDefault(); // jmeno na ktere se dotazuju tak existuje
-            // if (row is not null)
-            // {
-            //     response = GenerateLocalResponse(query, result, zoneArgument, zoneArguments);
-            //     break;
-            // }
-            // // if origin math the end of question name, then SOA is printed
-            // if (questionName.EndsWith("." + zoneArgument.Origin, StringComparison.OrdinalIgnoreCase))
-            // {
-            //     response = GenerateLocalResponse(query, result, zoneArgument, zoneArguments);
-            //     break;
-            // }
 
         if (response.Length >= 12)
         {
@@ -264,7 +252,15 @@ public class UdpSocketProduct : ISocketProduct
             }
             else
             {
-                answers = answers.Concat(GenerateRRecords(row, ref answersCount)).ToArray();
+                var currentRecord = GenerateRRecords(row, ref answersCount);
+                if (currentRecord.Length == 0) // is length is 0 it means, its unsupported type what i was asking about
+                {
+                    addSoa = true;
+                }
+                else
+                {
+                    answers = answers.Concat(currentRecord).ToArray();
+                }
             }
         }
         
@@ -317,7 +313,7 @@ public class UdpSocketProduct : ISocketProduct
             }
             byte[] currentAnswer = [];
             string cname = ((CNameRecord)row.RData!).CName;
-            var rowToCheck = zoneFile.Rows[cname].FirstOrDefault(type => type.Type == query.QuestionRecord!.Qtype);
+            var rowToCheck = zoneFile!.Rows[cname].FirstOrDefault(type => type.Type == query.QuestionRecord!.Qtype);
             if (rowToCheck is null) // current CNAME record doesnt have type I want (A, AAAA etc.)
             {
                 rowToCheck = zoneFile.Rows[cname].FirstOrDefault();
@@ -371,7 +367,7 @@ public class UdpSocketProduct : ISocketProduct
                 cname += '.';
                 rowToCheck = zoneFile.Rows[cname].FirstOrDefault();
                 // Console.WriteLine(rowToCheck.Owner);
-                if (rowToCheck.Type == query.QuestionRecord!.Qtype)
+                if (rowToCheck!.Type == query.QuestionRecord!.Qtype)
                 {
                     if (visitedNames.Contains(rowToCheck.Owner))
                     {
@@ -436,8 +432,7 @@ public class UdpSocketProduct : ISocketProduct
     }
 
 
-    private byte[] GenerateRRecords(ZoneFileRowStruct row,
-        ref int answersCount, bool isSoa = false)
+    private byte[] GenerateRRecords(ZoneFileRowStruct row, ref int answersCount, bool isSoa = false)
     {
         // getting name for answer or authority
         byte[] name = EncodeDnsName(row.Owner);
@@ -446,6 +441,10 @@ public class UdpSocketProduct : ISocketProduct
         ushort qClass = 1; // IN
         
         byte[] rdata = GetRData(row.RData);
+        if (rdata.Length == 0)
+        {
+            return [];
+        }
         ushort rdlen = (ushort)rdata.Length;
 
         byte[] rRecord = new byte[offset + 10 + rdlen];
@@ -477,7 +476,7 @@ public class UdpSocketProduct : ISocketProduct
         DnsRecord dnsRecord => EncodeDnsName(dnsRecord.DnsName),
         MxRecord mxRecord => EncodeMxRData(mxRecord),
         SoaRecord soaRecord => GetSoaRDataFormat(soaRecord),
-        null => throw new ArgumentNullException(nameof(rowRData)),
+        null => [],
         _ => throw new ArgumentOutOfRangeException(nameof(rowRData), rowRData, null)
     };
 
@@ -576,13 +575,13 @@ public class UdpSocketProduct : ISocketProduct
         }
         else
         {
-            BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(4, 2), query.HeaderRecord.QdCount);
+            BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(4, 2), query.HeaderRecord!.QdCount);
         }
 
         byte[] optRecord = [];
         if (query.GenerateOpt)
         {
-            BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(10, 2), query.HeaderRecord.ArCount);
+            BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(10, 2), query.HeaderRecord!.ArCount);
             optRecord = CreateOptRecord();
         }
         
