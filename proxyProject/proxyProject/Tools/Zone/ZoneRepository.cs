@@ -1,6 +1,8 @@
+using proxyProject.Tools.Zone.Records;
+
 namespace proxyProject.Tools.Zone;
 
-public class ZoneRepository : IZoneRepository
+public class ZoneRepository
 {
     private string[] _zoneFileLines = [];
     public ZoneFileArguments SaveFile(string filename)
