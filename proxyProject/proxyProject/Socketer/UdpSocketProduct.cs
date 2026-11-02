@@ -1,10 +1,11 @@
 using System.Buffers.Binary;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Sockets;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using proxyProject.Debug;
 using proxyProject.Enums;
-using proxyProject.Tools.Zone;
 using proxyProject.Tools.Zone.Records;
 
 namespace proxyProject.Socketer;
@@ -23,7 +24,15 @@ public class UdpSocketProduct : ISocketProduct
     };
     
     private Socket? _socket;
-    private readonly Logger _logger = new();
+    private readonly Logger _logger;
+    private readonly HttpClient _httpClient;
+
+    public UdpSocketProduct(bool insecure)
+    {
+        _logger = new Logger();
+        _httpClient = CreateUpstreamClient(insecure);
+    }
+    
     public void SetupSocket(string? address, int port)
     {
         bool dualStack = false;
@@ -60,7 +69,7 @@ public class UdpSocketProduct : ISocketProduct
     }
 
     public async Task StartReceive(Socket socket, List<LinkedList<string>>? blockedDomains,
-        List<ZoneFileArguments>? zoneArguments, CancellationToken cancellationToken = default)
+        List<ZoneFileArguments>? zoneArguments, string upstream, CancellationToken cancellationToken = default)
     {
         using (socket)
         {
@@ -113,7 +122,7 @@ public class UdpSocketProduct : ISocketProduct
                     }
 
                     Console.WriteLine("should be sent to upstream");
-                    // await SendToUpstream() // TODO
+                    await SendToUpstream(upstream, query, result, socket, cancellationToken);
                 }
                 catch (OperationCanceledException)
                     when (cancellationToken.IsCancellationRequested)
@@ -155,14 +164,23 @@ public class UdpSocketProduct : ISocketProduct
         }
     }
 
-    private byte[] BuildHeaderAndFlags(int rCode, bool isLocal, QueryRecord query)
+    private byte[] BuildHeaderAndFlags(int rCode, bool isLocal, QueryRecord query, bool headerIdZero = false)
     {
         byte[] header = new byte[12];
-        BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(0, 2), query.HeaderRecord!.HeaderId);
-        int rcode = rCode;
         
+        if (headerIdZero)
+        {
+            BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(0, 2), 0);
+        }
+        else
+        {
+            BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(0, 2), query.HeaderRecord!.HeaderId);
+        }
+        
+        int rcode = rCode;
+
         int qr = 1;
-        int opcode = query.HeaderRecord.OpCode;
+        int opcode = query.HeaderRecord!.OpCode;
         int rd = query.HeaderRecord.RdFlag;
         int cd = query.HeaderRecord.CdFlag;
         int ra = 1;
@@ -170,6 +188,17 @@ public class UdpSocketProduct : ISocketProduct
         if (isLocal)
         {
             aa = 1;
+        }
+        if (headerIdZero)
+        {
+            qr = query.HeaderRecord.QrFlag;
+            opcode = query.HeaderRecord.OpCode;
+            rd = query.HeaderRecord.RdFlag;
+            cd = query.HeaderRecord.CdFlag;
+            ra = query.HeaderRecord.RaFlag;
+            ad = query.HeaderRecord.AdFlag;
+            z = query.HeaderRecord.ZFlag;
+            aa = query.HeaderRecord.AaFlag;
         }
         ushort flags = (ushort)(
             (qr << 15)      |
@@ -346,21 +375,14 @@ public class UdpSocketProduct : ISocketProduct
                         break;
                     }
                     
-                    Console.WriteLine("CNAME is" +  cname);
-                    Console.WriteLine("not found 3");
-                    
                     addSoa = true;
                     break;
                 }
-                // pokusit se najit zaznam v jinem zone souboru: udelat nejakou metodu, ktera vrati ten soubor a potom poslat znovu do GetCNameAnswers
                 zoneFile = GetZoneFileWhereName(cname, zoneArguments);
                 if (zoneFile == null)
                 {
-                    Console.WriteLine("zone file je null");
                     addSoa = true;
                     nameExists = false;
-                Console.WriteLine("not found 1");
-                    
                     break; // not found
                 }
                 
@@ -401,7 +423,6 @@ public class UdpSocketProduct : ISocketProduct
                     answers = answers.Concat(currentAnswer).ToArray();
                     break;
                 }
-                Console.WriteLine("not found");
                 addSoa = true;
                 break; // not found
             }
@@ -424,7 +445,6 @@ public class UdpSocketProduct : ISocketProduct
         {
             if (zoneArgument.Rows[cname].FirstOrDefault() != null)
             {
-                Console.WriteLine("swapped");
                 return zoneArgument;
             }
         }
@@ -646,11 +666,102 @@ public class UdpSocketProduct : ISocketProduct
         return opt;
     }
 
-    public async Task SendToUpstream(string upstream, CancellationToken cancellationToken = default)
+    private async Task SendToUpstream(string upstream, QueryRecord query, SocketReceiveFromResult result,
+        Socket socket,
+        CancellationToken cancellationToken = default)
     {
-        throw new NotImplementedException();
+        if (_httpClient.BaseAddress is null)
+        {
+            _httpClient.BaseAddress =  new Uri(upstream);
+        }
+        
+        HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Post, upstream);
+        
+        byte[] r = BuildRequest(query);
+        request.Content = new ByteArrayContent(r);
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/dns-message");
+        
+        _logger.LogMessage(result.RemoteEndPoint, query.QuestionRecord!.Qname, query.QuestionRecord.Qtype,
+            nameof(Verdicts.forwarded), "NOERROR");
+
+        using var response = await _httpClient.SendAsync(request, cancellationToken);
+
+        if (!response.IsSuccessStatusCode)
+        {
+            string detail = await response.Content.ReadAsStringAsync(cancellationToken);
+            Console.Error.WriteLine($"Upstream HTTP {(int)response.StatusCode}: {detail}");
+            response.EnsureSuccessStatusCode();
+        }
+        Console.WriteLine("Status code: " + response.StatusCode);
+
+        byte[] dnsPacket = await response.Content.ReadAsByteArrayAsync(cancellationToken);
+        
+        BinaryPrimitives.WriteUInt16BigEndian(
+            dnsPacket.AsSpan(0, 2), query.HeaderRecord!.HeaderId);
+        
+        await socket.SendToAsync(
+            dnsPacket.AsMemory(),
+            SocketFlags.None,
+            result.RemoteEndPoint,
+            cancellationToken);
     }
 
+    private byte[] BuildRequest(QueryRecord query)
+    {
+        byte[] request = [];
+        byte[] header = BuildHeaderAndFlags(rCode: 0, isLocal: false, query, headerIdZero: true);
+        byte[] optRecord = [];
+        
+        if (query.GenerateOpt)
+        {
+            BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(10, 2), query.HeaderRecord!.ArCount);
+            optRecord = CreateOptRecord();
+        }
+        BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(4, 2), query.HeaderRecord!.QdCount);
+        
+        return request
+            .Concat(header)
+            .Concat(query.QuestionRecord!.QuestionData!)
+            .Concat(optRecord)
+            .ToArray();
+    }
+
+    private static HttpClient CreateUpstreamClient(bool insecure)
+    {
+        var handler = new SocketsHttpHandler();
+
+        if (insecure)
+        {
+            // Pouze pokud uživatel zadal --insecure.
+            handler.SslOptions.RemoteCertificateValidationCallback =
+                (_, _, _, _) => true;
+        }
+        else if (Environment.GetEnvironmentVariable("SSL_CERT_FILE") != null)
+        {
+            var path = Environment.GetEnvironmentVariable("SSL_CERT_FILE");
+            Console.WriteLine("CERTIFICATE FOUND");
+            var policy = new X509ChainPolicy
+            {
+                TrustMode = X509ChainTrustMode.CustomRootTrust,
+                RevocationMode = handler.SslOptions.CertificateRevocationCheckMode
+            };
+            policy.CustomTrustStore.ImportFromPemFile(path!);
+
+            if (policy.CustomTrustStore.Count == 0)
+                throw new InvalidDataException(
+                    $"SSL_CERT_FILE neobsahuje žádný certifikát: {path}");
+
+            handler.SslOptions.CertificateChainPolicy = policy;
+        }
+        HttpClient client = new HttpClient(handler);
+        
+        client.DefaultRequestHeaders
+            .Accept
+            .Add(new MediaTypeWithQualityHeaderValue("application/dns-message"));
+        
+        return client;
+    }
+    
     public Socket GetSocket()
     {
         return _socket!;
