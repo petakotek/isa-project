@@ -3,8 +3,8 @@ using System.Net.Sockets;
 using proxyProject.Tools.Blocker;
 using proxyProject.Tools.CommandSetter;
 using proxyProject.Tools.Zone;
-using proxyProject.Network;
 using proxyProject.Socketer;
+using proxyProject.Tools.Zone.Records;
 
 namespace proxyProject;
 
@@ -16,10 +16,9 @@ public static class Program
         CommandSetter setter = new CommandSetter(rootCommand);
         
         var upstreamOption =
-            setter.SetCommand<string>("-u", "URL of the upstream", ArgumentArity.ExactlyOne);
+            setter.SetCommand<string>("-u", "URL of the upstream", ArgumentArity.ExactlyOne, true);
         var portOption =
             setter.SetCommand<int>("-p", "UDP and TCP port", ArgumentArity.ExactlyOne, 53);
-        // TODO: Default: all local addresses.
         var addressOption =
             setter.SetCommand<string>("-a", "literal IPv4 or IPv6 address ", ArgumentArity.ExactlyOne);
         var zoneFileOption =
@@ -75,16 +74,23 @@ public static class Program
             zoneArgumentsArray.Add(zoneRepository.SaveFile(zonelistFile!));
         }
         
-        TcpSocketFactory tcpFactoryFactory = new TcpSocketFactory();
+        TcpSocketFactory tcpFactoryFactory = new TcpSocketFactory(insecure);
+        //TODO: MUSIM VYTVARET HTTP KLIENTA PRO KAZDY SOCKET???
+        UdpSocketFactory udpFactoryFactory = new UdpSocketFactory(insecure);
         var tcpProduct = tcpFactoryFactory.CreateSocket();
-        tcpProduct.SetupSocket(address, port);
-        
-        UdpSocketFactory udpFactoryFactory = new UdpSocketFactory();
         var udpProduct = udpFactoryFactory.CreateSocket();
-        udpProduct.SetupSocket(address, port);
+        try
+        {
+            tcpProduct.SetupSocket(address, port);
+            udpProduct.SetupSocket(address, port);
+        }
+        catch (SocketException)
+        {
+            return 69;
+        }
         
-        Task tcpTask = tcpProduct.StartReceive(tcpProduct.GetSocket(), blockedDomains, zoneArgumentsArray);
-        Task udpTask = udpProduct.StartReceive(udpProduct.GetSocket(), blockedDomains, zoneArgumentsArray);
+        Task tcpTask = tcpProduct.StartReceive(tcpProduct.GetSocket(), blockedDomains, zoneArgumentsArray, upstream!);
+        Task udpTask = udpProduct.StartReceive(udpProduct.GetSocket(), blockedDomains, zoneArgumentsArray, upstream!);
         await Task.WhenAll(tcpTask, udpTask);
         
         // await rootCommand.Parse(args).InvokeAsync();
