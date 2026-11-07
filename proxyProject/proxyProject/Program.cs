@@ -30,8 +30,24 @@ public static class Program
         var insecureOption =
             setter.SetCommand<bool>("--insecure", "disable TLS certificate and hostname verification", ArgumentArity.Zero);
         
+        if (Array.Exists(args, a => a.Equals("-h")))
+        {
+            await rootCommand.Parse("--help").InvokeAsync();
+            return 0;
+        }
+        if (Array.Exists(args, a => a.Equals("--help")))
+        {
+            await rootCommand.Parse("--help").InvokeAsync();
+            return 0;
+        }
+        
         // parsed values
         var parseResult = rootCommand.Parse(args);
+        if (parseResult.Errors.Count > 0)
+        {
+            // EX_USAGE 64
+            return 64;
+        }
         var zonelistFiles = parseResult.GetValue(zoneFileOption);
         var blocklistFiles = parseResult.GetValue(blockListFileOption);
         var address = parseResult.GetValue(addressOption);
@@ -39,6 +55,12 @@ public static class Program
         var upstream = parseResult.GetValue(upstreamOption);
         var timeout = parseResult.GetValue(timeoutOption);
         var insecure = parseResult.GetValue(insecureOption);
+
+        if (!Uri.TryCreate(upstream, UriKind.Absolute, out var upstreamUrl))
+        {
+            // EX_USAGE 64
+            return 64;
+        }
         
         // remove duplicit values from zone and block
         if (zonelistFiles is not null)
@@ -89,11 +111,10 @@ public static class Program
             return 69;
         }
         
-        Task tcpTask = tcpProduct.StartReceive(tcpProduct.GetSocket(), blockedDomains, zoneArgumentsArray, upstream!);
-        Task udpTask = udpProduct.StartReceive(udpProduct.GetSocket(), blockedDomains, zoneArgumentsArray, upstream!);
+        Task tcpTask = tcpProduct.StartReceive(tcpProduct.GetSocket(), blockedDomains, zoneArgumentsArray, upstreamUrl);
+        Task udpTask = udpProduct.StartReceive(udpProduct.GetSocket(), blockedDomains, zoneArgumentsArray, upstreamUrl);
         await Task.WhenAll(tcpTask, udpTask);
         
-        // await rootCommand.Parse(args).InvokeAsync();
         return 0;
     }
 
