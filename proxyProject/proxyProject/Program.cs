@@ -99,20 +99,21 @@ public static class Program
         TcpSocketFactory tcpFactoryFactory = new TcpSocketFactory(insecure);
         //TODO: MUSIM VYTVARET HTTP KLIENTA PRO KAZDY SOCKET???
         UdpSocketFactory udpFactoryFactory = new UdpSocketFactory(insecure);
-        var tcpProduct = tcpFactoryFactory.CreateSocket();
-        var udpProduct = udpFactoryFactory.CreateSocket();
+        
+        ISocketProduct tcpProduct;
+        ISocketProduct udpProduct;
         try
         {
-            tcpProduct.SetupSocket(address, port);
-            udpProduct.SetupSocket(address, port);
+            tcpProduct = tcpFactoryFactory.CreateSocket(address, port);
+            udpProduct = udpFactoryFactory.CreateSocket(address, port);
         }
         catch (SocketException)
         {
             return 69;
         }
         
-        Task tcpTask = tcpProduct.StartReceive(tcpProduct.GetSocket(), blockedDomains, zoneArgumentsArray, upstreamUrl);
-        Task udpTask = udpProduct.StartReceive(udpProduct.GetSocket(), blockedDomains, zoneArgumentsArray, upstreamUrl);
+        Task tcpTask = tcpProduct.StartReceive(blockedDomains, zoneArgumentsArray, upstreamUrl);
+        Task udpTask = udpProduct.StartReceive(blockedDomains, zoneArgumentsArray, upstreamUrl);
         await Task.WhenAll(tcpTask, udpTask);
         
         return 0;
