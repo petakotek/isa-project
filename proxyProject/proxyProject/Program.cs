@@ -26,7 +26,7 @@ public static class Program
         var blockListFileOption =
             setter.SetCommand<string[]>("-b", "Block list",  ArgumentArity.OneOrMore);
         var timeoutOption =
-            setter.SetCommand<string>("-w", "Upstream timeout in whole seconds", ArgumentArity.ExactlyOne);
+            setter.SetCommand<int>("-w", "Upstream timeout in whole seconds", ArgumentArity.ExactlyOne, defaultValue: 3);
         var insecureOption =
             setter.SetCommand<bool>("--insecure", "disable TLS certificate and hostname verification", ArgumentArity.Zero);
         
