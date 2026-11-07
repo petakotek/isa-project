@@ -7,7 +7,7 @@ public interface ISocketProduct
 {
     public void SetupSocket(string? address, int port);
     
-    public Task StartReceive(Socket socket, List<LinkedList<string>>? blockedDomains, List<ZoneFileArguments>? zoneArguments, string upstream,
+    public Task StartReceive(Socket socket, List<LinkedList<string>>? blockedDomains, List<ZoneFileArguments>? zoneArguments, Uri upstream,
         CancellationToken cancellationToken = default);
 
     // public Task SendToUpstream(string upstream, CancellationToken cancellationToken = default);
