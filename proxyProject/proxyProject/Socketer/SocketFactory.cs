@@ -5,15 +5,20 @@ namespace proxyProject.Socketer;
 
 public abstract class SocketFactory
 {
+    protected readonly bool _insecure;
+    protected readonly int _timeout;
+    protected SocketFactory(bool insecure, int timeout)
+    {
+        _timeout = timeout;
+        _insecure = insecure;
+    }
     public abstract ISocketProduct CreateSocket(string? address, int port);
 }
 
 public class UdpSocketFactory : SocketFactory
 {
-    private readonly bool _insecure;
-    public UdpSocketFactory(bool insecure)
+    public UdpSocketFactory(bool insecure, int timeout) : base(insecure, timeout)
     {
-        _insecure = insecure;
     }
     
     public override ISocketProduct CreateSocket(string? address, int port)
@@ -48,16 +53,14 @@ public class UdpSocketFactory : SocketFactory
             throw;
         }
         
-        return new UdpSocketProduct(_insecure, udpSocket);
+        return new UdpSocketProduct(_insecure, udpSocket, _timeout);
     }
 }
 
 public class TcpSocketFactory : SocketFactory
 {
-    private readonly bool _insecure;
-    public TcpSocketFactory(bool insecure)
+    public TcpSocketFactory(bool insecure, int timeout) : base(insecure, timeout)
     {
-        _insecure = insecure;
     }
     public override ISocketProduct CreateSocket(string? address, int port)
     {
@@ -91,6 +94,6 @@ public class TcpSocketFactory : SocketFactory
             tcpSocket.Dispose();
             throw;
         }
-        return new TcpSocketProduct(_insecure, tcpSocket);
+        return new TcpSocketProduct(_insecure, tcpSocket, _timeout);
     }
 }

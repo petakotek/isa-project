@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using proxyProject.Debug;
@@ -12,26 +13,27 @@ namespace proxyProject.Socketer;
 
 public class UdpSocketProduct : ISocketProduct
 {
-    private static readonly ushort OPT_TYPE = 41;
-    
-    private static readonly Dictionary<int, string> Dictionary = new()
-    {
-        {1, "A"}, {28, "AAAA"}, {15, "MX"}, {6, "SOA"}, {5, "CNAME"}, {2 , "NS"}, {255, "*"}
-    };
-    private static readonly Dictionary<string, int> DictionaryRev = new()
-    {
-        {"A", 1}, {"AAAA", 28}, {"MX", 15}, {"SOA", 6}, {"CNAME", 5}, {"NS", 5}, {"*", 255}
-    };
-    
     private readonly Socket _socket;
     private readonly Logger _logger;
     private readonly HttpClient _httpClient;
-
-    public UdpSocketProduct(bool insecure, Socket socket)
+    private readonly int _timeout;
+    private readonly ushort OPT_TYPE = 41;
+    
+    private readonly Dictionary<int, string> _dictionary = new()
+    {
+        {1, "A"}, {28, "AAAA"}, {15, "MX"}, {6, "SOA"}, {5, "CNAME"}, {2 , "NS"}, {255, "ANY"}
+    };
+    private readonly Dictionary<string, int> _dictionaryRev = new()
+    {
+        {"A", 1}, {"AAAA", 28}, {"MX", 15}, {"SOA", 6}, {"CNAME", 5}, {"NS", 5}, {"ANY", 255}
+    };
+    
+    public UdpSocketProduct(bool insecure, Socket socket, int timeout)
     {
         _socket = socket;
         _logger = new Logger();
         _httpClient = CreateUpstreamClient(insecure);
+        _timeout = timeout;
     }
 
     public async Task StartReceive(List<LinkedList<string>>? blockedDomains,
@@ -62,10 +64,9 @@ public class UdpSocketProduct : ISocketProduct
                 {
                     break;
                 }
-                catch (Exception ex)
+                catch (Exception)
                 {
-                    Console.Error.WriteLine(ex.ToString());
-                    throw; // Expose the failure instead of hiding it.
+                    break;
                 }
             }
         }
@@ -95,7 +96,12 @@ public class UdpSocketProduct : ISocketProduct
         }
         if (zoneArguments is not null)
         {
+            var current = response;
             response = CheckLoadedZones(result, query, zoneArguments);
+            if (response.Length < 12)
+            {
+                response = current;
+            }
         }
 
         if (response.Length >= 12)
@@ -103,9 +109,20 @@ public class UdpSocketProduct : ISocketProduct
             await SendToClientAsync(result, cancellationToken, response);
             return;
         }
-
-        Console.WriteLine("should be sent to upstream");
-        await SendToUpstream(upstream, query, result, _socket, cancellationToken);
+        
+        var deadlineToken = new CancellationTokenSource(TimeSpan.FromSeconds(_timeout));
+        var upstreamCancellationToken = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadlineToken.Token);
+        try
+        {
+            await SendToUpstream(upstream, query, result, upstreamCancellationToken.Token);
+        }
+        catch (OperationCanceledException) when (upstreamCancellationToken.IsCancellationRequested)
+        {
+            byte[] errorResponse = GenerateErrorResponse(RCodes.SERVFAIL, query);
+            await SendToClientAsync(result, CancellationToken.None, errorResponse);
+            _logger.LogMessage(result.RemoteEndPoint, query.QuestionRecord!.Qname, query.QuestionRecord.Qtype,
+                nameof(Verdicts.forwarded), "SERVFAIL");
+        }
     }
 
     private void LogStartReceiving()
@@ -221,7 +238,7 @@ public class UdpSocketProduct : ISocketProduct
         byte[] header;
         if (row != null)
         {
-            if (query.QuestionRecord.Qtype == DictionaryRev["*"])
+            if (query.QuestionRecord.Qtype == _dictionaryRev["ANY"])
             {
                 answerEveryType = true;
             }
@@ -256,7 +273,7 @@ public class UdpSocketProduct : ISocketProduct
         byte[] authorities = [];
         int authoritiesCount = 0;
         
-        if (!answerEveryType && nameExists && row!.Type == DictionaryRev["CNAME"] && query.QuestionRecord.Qtype != DictionaryRev["CNAME"])
+        if (!answerEveryType && nameExists && row!.Type == _dictionaryRev["CNAME"] && query.QuestionRecord.Qtype != _dictionaryRev["CNAME"])
         {
             var visitedNames = new HashSet<string>();
             answers = answers.Concat(GetCNameAnswers(row, query, zoneFile, ref answersCount, 1,
@@ -266,7 +283,7 @@ public class UdpSocketProduct : ISocketProduct
         foreach (var record in records)
         {
             row = record;
-            if (nameExists && row.Type == DictionaryRev["CNAME"] && query.QuestionRecord.Qtype != DictionaryRev["CNAME"])
+            if (nameExists && row.Type == _dictionaryRev["CNAME"] && query.QuestionRecord.Qtype != _dictionaryRev["CNAME"])
             {
                 var visitedNames = new HashSet<string>();
                 answers = answers.Concat(GetCNameAnswers(row, query, zoneFile, ref answersCount, 1,
@@ -286,11 +303,9 @@ public class UdpSocketProduct : ISocketProduct
             }
         }
         
-        
         if (addSoa || answers.Length == 0)
         {
-            Console.WriteLine("add soa is true");
-            var soaRow = zoneFile.Rows[zoneFile.Origin!].FirstOrDefault(type => type.Type == DictionaryRev["SOA"]);
+            var soaRow = zoneFile.Rows[zoneFile.Origin!].FirstOrDefault(type => type.Type == _dictionaryRev["SOA"]);
             authorities = GenerateRRecords(soaRow!, ref authoritiesCount, isSoa: true);
         }
         
@@ -341,8 +356,7 @@ public class UdpSocketProduct : ISocketProduct
                 rowToCheck = zoneFile.Rows[cname].FirstOrDefault();
                 if (rowToCheck is not null)
                 {
-                    Console.WriteLine("is not null");
-                    if (rowToCheck.Type == DictionaryRev["CNAME"])
+                    if (rowToCheck.Type == _dictionaryRev["CNAME"])
                     {
                         if (visitedNames.Contains(rowToCheck.Owner))
                         {
@@ -357,7 +371,7 @@ public class UdpSocketProduct : ISocketProduct
                     }
 
                     // if ANY included, its valid because it is not CNAME anymore
-                    if (query.QuestionRecord!.Qtype == DictionaryRev["*"])
+                    if (query.QuestionRecord!.Qtype == _dictionaryRev["*"])
                     {
                         if (visitedNames.Contains(rowToCheck.Owner))
                         {
@@ -392,7 +406,7 @@ public class UdpSocketProduct : ISocketProduct
                     answers = answers.Concat(currentAnswer).ToArray();
                     break;
                 }
-                if (rowToCheck.Type == DictionaryRev["CNAME"])
+                if (rowToCheck.Type == _dictionaryRev["CNAME"])
                 {
                     if (visitedNames.Contains(rowToCheck.Owner))
                     {
@@ -406,7 +420,7 @@ public class UdpSocketProduct : ISocketProduct
                     continue;
                 }
                 // if ANY included, its valid because it is not CNAME anymore
-                if (query.QuestionRecord!.Qtype == DictionaryRev["*"])
+                if (query.QuestionRecord!.Qtype == _dictionaryRev["*"])
                 {
                     if (visitedNames.Contains(rowToCheck.Owner))
                     {
@@ -659,8 +673,7 @@ public class UdpSocketProduct : ISocketProduct
     }
 
     private async Task SendToUpstream(Uri upstream, QueryRecord query, SocketReceiveFromResult result,
-        Socket socket,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken)
     {
         if (_httpClient.BaseAddress is null)
         {
@@ -672,23 +685,45 @@ public class UdpSocketProduct : ISocketProduct
         byte[] r = BuildRequest(query);
         request.Content = new ByteArrayContent(r);
         request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/dns-message");
-        
-        _logger.LogMessage(result.RemoteEndPoint, query.QuestionRecord!.Qname, query.QuestionRecord.Qtype,
-            nameof(Verdicts.forwarded), "NOERROR");
-
-        using var response = await _httpClient.SendAsync(request, cancellationToken);
-
-        if (!response.IsSuccessStatusCode)
+        byte[] dnsPacket;
+        try
         {
-            string detail = await response.Content.ReadAsStringAsync(cancellationToken);
-            Console.Error.WriteLine($"Upstream HTTP {(int)response.StatusCode}: {detail}");
-            response.EnsureSuccessStatusCode();
-        }
-        Console.WriteLine("Status code: " + response.StatusCode);
+            using var response = await _httpClient.SendAsync(request, cancellationToken);
+            if (!response.IsSuccessStatusCode)
+            {
+                byte[] errorResponse = GenerateErrorResponse(RCodes.SERVFAIL, query);
+                await SendToClientAsync(result, CancellationToken.None, errorResponse);
+                _logger.LogMessage(result.RemoteEndPoint, query.QuestionRecord!.Qname, query.QuestionRecord.Qtype,
+                    nameof(Verdicts.forwarded), "SERVFAIL");
+                return;
+            }
+            
 
-        byte[] dnsPacket = await response.Content.ReadAsByteArrayAsync(cancellationToken);
-        
-        BinaryPrimitives.WriteUInt16BigEndian(dnsPacket.AsSpan(0, 2), query.HeaderRecord!.HeaderId);
+            dnsPacket = await response.Content.ReadAsByteArrayAsync(cancellationToken);
+            if (dnsPacket.Length >= 12)
+            {
+                _logger.LogMessage(result.RemoteEndPoint, query.QuestionRecord!.Qname, query.QuestionRecord.Qtype,
+                    nameof(Verdicts.forwarded), "NOERROR");
+            
+                BinaryPrimitives.WriteUInt16BigEndian(dnsPacket.AsSpan(0, 2), query.HeaderRecord!.HeaderId);
+            }
+            else
+            {
+                byte[] errorResponse = GenerateErrorResponse(RCodes.SERVFAIL, query);
+                await SendToClientAsync(result, CancellationToken.None, errorResponse);
+                _logger.LogMessage(result.RemoteEndPoint, query.QuestionRecord!.Qname, query.QuestionRecord.Qtype,
+                    nameof(Verdicts.forwarded), "SERVFAIL");
+                return;
+            }
+        }
+        catch (Exception)
+        {
+            byte[] errorResponse = GenerateErrorResponse(RCodes.SERVFAIL, query);
+            await SendToClientAsync(result, CancellationToken.None, errorResponse);
+            _logger.LogMessage(result.RemoteEndPoint, query.QuestionRecord!.Qname, query.QuestionRecord.Qtype,
+                nameof(Verdicts.forwarded), "SERVFAIL");
+            return;
+        }
         
         await SendToClientAsync(result, cancellationToken, dnsPacket);
     }
@@ -716,36 +751,40 @@ public class UdpSocketProduct : ISocketProduct
     private HttpClient CreateUpstreamClient(bool insecure)
     {
         var handler = new SocketsHttpHandler();
-
-        if (insecure)
+        handler.AllowAutoRedirect = false;
+        X509ChainPolicy? policy = null;
+        if (insecure) // only if user pass --insecure
         {
-            // Pouze pokud uživatel zadal --insecure.
             handler.SslOptions.RemoteCertificateValidationCallback =
                 (_, _, _, _) => true;
         }
         else if (Environment.GetEnvironmentVariable("SSL_CERT_FILE") != null)
         {
             var path = Environment.GetEnvironmentVariable("SSL_CERT_FILE");
-            Console.WriteLine("CERTIFICATE FOUND");
-            var policy = new X509ChainPolicy
+
+            policy = new X509ChainPolicy
             {
                 TrustMode = X509ChainTrustMode.CustomRootTrust,
                 RevocationMode = handler.SslOptions.CertificateRevocationCheckMode
             };
             policy.CustomTrustStore.ImportFromPemFile(path!);
-
-            if (policy.CustomTrustStore.Count == 0)
-                throw new InvalidDataException(
-                    $"SSL_CERT_FILE neobsahuje žádný certifikát: {path}");
-
-            handler.SslOptions.CertificateChainPolicy = policy;
         }
+        else // trust system
+        {
+            policy = new X509ChainPolicy
+            {
+                TrustMode = X509ChainTrustMode.System,
+                RevocationMode = handler.SslOptions.CertificateRevocationCheckMode
+            };
+        }
+        
+        handler.SslOptions.CertificateChainPolicy = policy;
+        
         HttpClient client = new HttpClient(handler);
         
         client.DefaultRequestHeaders
             .Accept
             .Add(new MediaTypeWithQualityHeaderValue("application/dns-message"));
-        
         return client;
     }
     

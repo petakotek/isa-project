@@ -77,11 +77,7 @@ public static class Program
             foreach (var blocklistFile in blocklistFiles)
             {
                 var domains = blockerRepository.SaveFile(blocklistFile);
-
-                if (domains is not null)
-                {
-                    blockedDomains.Add(domains);
-                }
+                blockedDomains.Add(domains);
             }
         }
         
@@ -95,10 +91,8 @@ public static class Program
         {
             zoneArgumentsArray.Add(zoneRepository.SaveFile(zonelistFile!));
         }
-        
-        TcpSocketFactory tcpFactoryFactory = new TcpSocketFactory(insecure);
-        //TODO: MUSIM VYTVARET HTTP KLIENTA PRO KAZDY SOCKET???
-        UdpSocketFactory udpFactoryFactory = new UdpSocketFactory(insecure);
+        TcpSocketFactory tcpFactoryFactory = new TcpSocketFactory(insecure, timeout);
+        UdpSocketFactory udpFactoryFactory = new UdpSocketFactory(insecure, timeout);
         
         ISocketProduct tcpProduct;
         ISocketProduct udpProduct;
