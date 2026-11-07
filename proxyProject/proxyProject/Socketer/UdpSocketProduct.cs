@@ -73,30 +73,11 @@ public class UdpSocketProduct : ISocketProduct
     {
         using (socket)
         {
-            EndPoint sender;
-            if (socket.AddressFamily == AddressFamily.InterNetwork)
-            {
-                sender = new IPEndPoint(IPAddress.Any, 0);
-            }
-            else
-            {
-                sender = new IPEndPoint(IPAddress.IPv6Any, 0);
-            }
-
             byte[] buffer = new byte[65536];
-            
-            var local = (IPEndPoint)socket.LocalEndPoint!;
+            var sender = SetupSender(socket);
 
-            if (socket.AddressFamily == AddressFamily.InterNetworkV6 && socket.DualMode)
-            {
-                await Console.Error.WriteLineAsync($"listening on 0.0.0.0:{local.Port}");
-                await Console.Error.WriteLineAsync($"listening on {local}");
-            }
-            else
-            {
-                await Console.Error.WriteLineAsync($"listening on {local}");
-            }
-            
+            LogStartReceiving(socket);
+
             while (true)
             {
                 try
@@ -136,6 +117,34 @@ public class UdpSocketProduct : ISocketProduct
                 }
             }
         }
+    }
+
+    private static void LogStartReceiving(Socket socket)
+    {
+        var local = (IPEndPoint)socket.LocalEndPoint!;
+
+        if (socket.AddressFamily == AddressFamily.InterNetworkV6 && socket.DualMode)
+        {
+            Console.Error.WriteLineAsync($"listening on 0.0.0.0:{local.Port}");
+            Console.Error.WriteLineAsync($"listening on {local}");
+        }
+        
+        Console.Error.WriteLineAsync($"listening on {local}");
+    }
+
+    private static EndPoint SetupSender(Socket socket)
+    {
+        EndPoint sender;
+        if (socket.AddressFamily == AddressFamily.InterNetwork)
+        {
+            sender = new IPEndPoint(IPAddress.Any, 0);
+        }
+        else
+        {
+            sender = new IPEndPoint(IPAddress.IPv6Any, 0);
+        }
+
+        return sender;
     }
 
     private async Task CheckLoadedZones(Socket socket, SocketReceiveFromResult result, QueryRecord query,
