@@ -47,7 +47,7 @@ public class Logger
             [64] = "SVCB", [65] = "HTTPS", [66] = "DSYNC", [67] = "HHIT", [68] = "BRID", [69] = "UNECE", [70] = "ISO", [99] = "SPF",
             [100] = "UINFO", [101] = "UID", [102] = "GID", [103] = "UNSPEC", [104] = "NID", [105] = "L32", [106] = "L64", [107] = "LP",
             [108] = "EUI48", [109] = "EUI64", [128] = "NXNAME", [249] = "TKEY", [250] = "TSIG", [251] = "IXFR",
-            [252] = "AXFR", [253] = "MAILB", [254] = "MAILA", [255] = "*", [256] = "URI", [257] = "CAA", [258] = "AVC",
+            [252] = "AXFR", [253] = "MAILB", [254] = "MAILA", [255] = "ANY", [256] = "URI", [257] = "CAA", [258] = "AVC",
             [259] = "DOA", [260] = "AMTRELAY", [261] = "RESINFO", [262] = "WALLET", [263] = "CLA", [264] = "IPN",
             [32768] = "TA", [32769] = "DLV", [61440] = "DELEG", [65535] = "Reserved"
         };
