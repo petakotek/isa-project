@@ -23,87 +23,39 @@ public class UdpSocketProduct : ISocketProduct
         {"A", 1}, {"AAAA", 28}, {"MX", 15}, {"SOA", 6}, {"CNAME", 5}, {"NS", 5}, {"*", 255}
     };
     
-    private Socket? _socket;
+    private readonly Socket _socket;
     private readonly Logger _logger;
     private readonly HttpClient _httpClient;
 
-    public UdpSocketProduct(bool insecure)
+    public UdpSocketProduct(bool insecure, Socket socket)
     {
+        _socket = socket;
         _logger = new Logger();
         _httpClient = CreateUpstreamClient(insecure);
     }
-    
-    public void SetupSocket(string? address, int port)
+
+    public async Task StartReceive(List<LinkedList<string>>? blockedDomains,
+        List<ZoneFileArguments>? zoneArguments, Uri upstream, CancellationToken cancellationToken = default)
     {
-        bool dualStack = false;
-        IPAddress bindAddress;
-        if (address is null)
-        {
-            dualStack = true;
-            bindAddress = IPAddress.IPv6Any;
-        }
-        else
-        {
-            bindAddress = IPAddress.Parse(address);
-        }
-
-        AddressFamily family = bindAddress.AddressFamily;
-        var endPoint = new IPEndPoint(bindAddress, port);
-        
-        Socket udpSocket = new Socket(family, SocketType.Dgram, ProtocolType.Udp);
-        if (family == AddressFamily.InterNetworkV6)
-        {
-            udpSocket.DualMode = dualStack;
-        }
-        try
-        {
-            udpSocket.Bind(endPoint);
-        }
-        catch
-        {
-            udpSocket.Dispose();
-            throw;
-        }
-
-        _socket = udpSocket;
-    }
-
-    public async Task StartReceive(Socket socket, List<LinkedList<string>>? blockedDomains,
-        List<ZoneFileArguments>? zoneArguments, string upstream, CancellationToken cancellationToken = default)
-    {
-        using (socket)
+        using (_socket)
         {
             byte[] buffer = new byte[65536];
-            var sender = SetupSender(socket);
+            var sender = SetupSender();
 
-            LogStartReceiving(socket);
-
-            while (true)
+            LogStartReceiving();
+            
+            while (!cancellationToken.IsCancellationRequested)
             {
                 try
                 {
-                    var result = await socket.ReceiveFromAsync(buffer.AsMemory(), sender, cancellationToken);
-                    var query = Message.CheckMessage(result.RemoteEndPoint, result, buffer[..result.ReceivedBytes]);
-                    if (query is null)
-                        continue;
-
-                    if (query.ErrorNumber != 0)
-                    {
-                        await ParseResponse(socket, cancellationToken, query, result);
-                        continue;
-                    }
+                    var result = await _socket.ReceiveFromAsync(buffer.AsMemory(), sender, cancellationToken);
+                    byte[] data = buffer[..result.ReceivedBytes];
                     
-                    if (blockedDomains is not null)
+                    _ = Task.Run(async () =>
                     {
-                        await CheckBlockedDomains(socket, result, query, blockedDomains, cancellationToken);
-                    }
-                    if (zoneArguments is not null)
-                    {
-                        await CheckLoadedZones(socket, result, query, zoneArguments, cancellationToken);
-                    }
-
-                    Console.WriteLine("should be sent to upstream");
-                    await SendToUpstream(upstream, query, result, socket, cancellationToken);
+                        await ParseClientRequest(blockedDomains, zoneArguments, upstream, cancellationToken, result, data);
+                    }, cancellationToken);
+                    
                 }
                 catch (OperationCanceledException)
                     when (cancellationToken.IsCancellationRequested)
@@ -119,23 +71,62 @@ public class UdpSocketProduct : ISocketProduct
         }
     }
 
-    private static void LogStartReceiving(Socket socket)
+    private async Task ParseClientRequest(List<LinkedList<string>>? blockedDomains, List<ZoneFileArguments>? zoneArguments, Uri upstream,
+        CancellationToken cancellationToken, SocketReceiveFromResult result, byte[] data)
     {
-        var local = (IPEndPoint)socket.LocalEndPoint!;
+        var query = Message.CheckMessage(result.RemoteEndPoint, result, data);
+        if (query is null)
+            return;
 
-        if (socket.AddressFamily == AddressFamily.InterNetworkV6 && socket.DualMode)
+        byte[] response = [];
+        if (query.ErrorNumber != 0) // an error occurs
+        {
+            response = ParseResponse(query);
+            if (response.Length >= 12)
+            {
+                await SendToClientAsync(result, cancellationToken, response);
+            }
+            return;
+        }
+                    
+        if (blockedDomains is not null)
+        {
+            response = CheckBlockedDomains(result, query, blockedDomains);
+        }
+        if (zoneArguments is not null)
+        {
+            response = CheckLoadedZones(result, query, zoneArguments);
+        }
+
+        if (response.Length >= 12)
+        {
+            await SendToClientAsync(result, cancellationToken, response);
+            return;
+        }
+
+        Console.WriteLine("should be sent to upstream");
+        await SendToUpstream(upstream, query, result, _socket, cancellationToken);
+    }
+
+    private void LogStartReceiving()
+    {
+        var local = (IPEndPoint)_socket.LocalEndPoint!;
+
+        if (_socket.AddressFamily == AddressFamily.InterNetworkV6 && _socket.DualMode)
         {
             Console.Error.WriteLineAsync($"listening on 0.0.0.0:{local.Port}");
             Console.Error.WriteLineAsync($"listening on {local}");
         }
-        
-        Console.Error.WriteLineAsync($"listening on {local}");
+        else
+        {
+            Console.Error.WriteLineAsync($"listening on {local}");
+        }
     }
 
-    private static EndPoint SetupSender(Socket socket)
+    private EndPoint SetupSender()
     {
         EndPoint sender;
-        if (socket.AddressFamily == AddressFamily.InterNetwork)
+        if (_socket.AddressFamily == AddressFamily.InterNetwork)
         {
             sender = new IPEndPoint(IPAddress.Any, 0);
         }
@@ -147,30 +138,23 @@ public class UdpSocketProduct : ISocketProduct
         return sender;
     }
 
-    private async Task CheckLoadedZones(Socket socket, SocketReceiveFromResult result, QueryRecord query,
-        List<ZoneFileArguments> zoneArguments, CancellationToken cancellationToken)
+    private byte[] CheckLoadedZones(SocketReceiveFromResult result, QueryRecord query,
+        List<ZoneFileArguments> zoneArguments)
     {
         byte[] response = [];
         string questionName = query.QuestionRecord!.Qname;
         
         var zoneFile = zoneArguments
-            .Where(zone => questionName.Equals(zone.Origin, StringComparison.OrdinalIgnoreCase)
-                           || questionName.EndsWith("." + zone.Origin, StringComparison.OrdinalIgnoreCase))
+            .Where(zone => questionName.Equals(zone.Origin, StringComparison.OrdinalIgnoreCase) ||
+                           questionName.EndsWith("." + zone.Origin, StringComparison.OrdinalIgnoreCase))
             .OrderByDescending(zone => zone.Origin!.Length).FirstOrDefault();
 
         if (zoneFile is not null)
         {
             response = GenerateLocalResponse(query, result, zoneFile, zoneArguments);
         }
-
-        if (response.Length >= 12)
-        {
-            await socket.SendToAsync(
-                response.AsMemory(),
-                SocketFlags.None,
-                result.RemoteEndPoint,
-                cancellationToken);
-        }
+        
+        return response;
     }
 
     private byte[] BuildHeaderAndFlags(int rCode, bool isLocal, QueryRecord query, bool headerIdZero = false)
@@ -570,8 +554,7 @@ public class UdpSocketProduct : ISocketProduct
         return output.ToArray();
     }
     
-    private async Task ParseResponse(Socket socket, CancellationToken cancellationToken, QueryRecord query,
-        SocketReceiveFromResult result)
+    private byte[] ParseResponse(QueryRecord query)
     {
         byte[] response = [];
         switch (query.ErrorNumber)
@@ -586,13 +569,9 @@ public class UdpSocketProduct : ISocketProduct
                 response = GenerateErrorResponse(RCodes.REFUSED, query);
                 break;
         }
-        
-        await socket.SendToAsync(
-            response.AsMemory(),
-            SocketFlags.None,
-            result.RemoteEndPoint,
-            cancellationToken);
-        
+
+        return response;
+
     }
 
     private byte[] GenerateErrorResponse(RCodes error, QueryRecord query)
@@ -623,9 +602,8 @@ public class UdpSocketProduct : ISocketProduct
         return header;
     }
 
-    private async Task CheckBlockedDomains(Socket socket, SocketReceiveFromResult result, QueryRecord query,
-        List<LinkedList<string>> blockedDomains,
-        CancellationToken cancellationToken)
+    private byte[] CheckBlockedDomains(SocketReceiveFromResult result, QueryRecord query,
+        List<LinkedList<string>> blockedDomains)
     {
         string domain = query.QuestionRecord!.Qname.TrimEnd('.');
 
@@ -655,19 +633,24 @@ public class UdpSocketProduct : ISocketProduct
 
                 byte[] response =
                     GenerateErrorResponse(RCodes.NXDOMAIN, query);
-
-                await socket.SendToAsync(
-                    response.AsMemory(),
-                    SocketFlags.None,
-                    result.RemoteEndPoint,
-                    cancellationToken);
-
-                return; // Blocked and response sent.
+                
+                return response;
             }
         }
+        return [];
     }
-    
-    private static byte[] CreateOptRecord(ushort udpPayloadSize = 1232)
+
+    private async Task SendToClientAsync(SocketReceiveFromResult result,
+        CancellationToken cancellationToken, byte[] response)
+    {
+        await _socket.SendToAsync(
+            response.AsMemory(),
+            SocketFlags.None,
+            result.RemoteEndPoint,
+            cancellationToken);
+    }
+
+    private byte[] CreateOptRecord(ushort udpPayloadSize = 1232)
     {
         byte[] opt = new byte[11];
         BinaryPrimitives.WriteUInt16BigEndian(opt.AsSpan(1, 2), OPT_TYPE);
@@ -675,13 +658,13 @@ public class UdpSocketProduct : ISocketProduct
         return opt;
     }
 
-    private async Task SendToUpstream(string upstream, QueryRecord query, SocketReceiveFromResult result,
+    private async Task SendToUpstream(Uri upstream, QueryRecord query, SocketReceiveFromResult result,
         Socket socket,
         CancellationToken cancellationToken = default)
     {
         if (_httpClient.BaseAddress is null)
         {
-            _httpClient.BaseAddress =  new Uri(upstream);
+            _httpClient.BaseAddress = upstream;
         }
         
         HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Post, upstream);
@@ -705,14 +688,9 @@ public class UdpSocketProduct : ISocketProduct
 
         byte[] dnsPacket = await response.Content.ReadAsByteArrayAsync(cancellationToken);
         
-        BinaryPrimitives.WriteUInt16BigEndian(
-            dnsPacket.AsSpan(0, 2), query.HeaderRecord!.HeaderId);
+        BinaryPrimitives.WriteUInt16BigEndian(dnsPacket.AsSpan(0, 2), query.HeaderRecord!.HeaderId);
         
-        await socket.SendToAsync(
-            dnsPacket.AsMemory(),
-            SocketFlags.None,
-            result.RemoteEndPoint,
-            cancellationToken);
+        await SendToClientAsync(result, cancellationToken, dnsPacket);
     }
 
     private byte[] BuildRequest(QueryRecord query)
@@ -735,7 +713,7 @@ public class UdpSocketProduct : ISocketProduct
             .ToArray();
     }
 
-    private static HttpClient CreateUpstreamClient(bool insecure)
+    private HttpClient CreateUpstreamClient(bool insecure)
     {
         var handler = new SocketsHttpHandler();
 
@@ -773,6 +751,6 @@ public class UdpSocketProduct : ISocketProduct
     
     public Socket GetSocket()
     {
-        return _socket!;
+        return _socket;
     }
 }
