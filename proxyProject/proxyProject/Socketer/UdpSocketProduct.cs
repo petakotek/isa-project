@@ -44,7 +44,7 @@ public class UdpSocketProduct : ISocketProduct
             byte[] buffer = new byte[65536];
             var sender = SetupSender();
 
-            LogStartReceiving();
+            LogStartReceiving(); // intro listening message log
             
             while (!cancellationToken.IsCancellationRequested)
             {
@@ -118,10 +118,7 @@ public class UdpSocketProduct : ISocketProduct
         }
         catch (OperationCanceledException) when (upstreamCancellationToken.IsCancellationRequested)
         {
-            byte[] errorResponse = GenerateErrorResponse(RCodes.SERVFAIL, query);
-            await SendToClientAsync(result, CancellationToken.None, errorResponse);
-            _logger.LogMessage(result.RemoteEndPoint, query.QuestionRecord!.Qname, query.QuestionRecord.Qtype,
-                nameof(Verdicts.forwarded), "SERVFAIL");
+            await SendServFail(query, result);
         }
     }
 
@@ -691,14 +688,10 @@ public class UdpSocketProduct : ISocketProduct
             using var response = await _httpClient.SendAsync(request, cancellationToken);
             if (!response.IsSuccessStatusCode)
             {
-                byte[] errorResponse = GenerateErrorResponse(RCodes.SERVFAIL, query);
-                await SendToClientAsync(result, CancellationToken.None, errorResponse);
-                _logger.LogMessage(result.RemoteEndPoint, query.QuestionRecord!.Qname, query.QuestionRecord.Qtype,
-                    nameof(Verdicts.forwarded), "SERVFAIL");
+                await SendServFail(query, result);
                 return;
             }
             
-
             dnsPacket = await response.Content.ReadAsByteArrayAsync(cancellationToken);
             if (dnsPacket.Length >= 12)
             {
@@ -709,23 +702,25 @@ public class UdpSocketProduct : ISocketProduct
             }
             else
             {
-                byte[] errorResponse = GenerateErrorResponse(RCodes.SERVFAIL, query);
-                await SendToClientAsync(result, CancellationToken.None, errorResponse);
-                _logger.LogMessage(result.RemoteEndPoint, query.QuestionRecord!.Qname, query.QuestionRecord.Qtype,
-                    nameof(Verdicts.forwarded), "SERVFAIL");
+                await SendServFail(query, result);
                 return;
             }
         }
         catch (Exception)
         {
-            byte[] errorResponse = GenerateErrorResponse(RCodes.SERVFAIL, query);
-            await SendToClientAsync(result, CancellationToken.None, errorResponse);
-            _logger.LogMessage(result.RemoteEndPoint, query.QuestionRecord!.Qname, query.QuestionRecord.Qtype,
-                nameof(Verdicts.forwarded), "SERVFAIL");
+            await SendServFail(query, result);
             return;
         }
         
         await SendToClientAsync(result, cancellationToken, dnsPacket);
+    }
+
+    private async Task SendServFail(QueryRecord query, SocketReceiveFromResult result)
+    {
+        byte[] errorResponse = GenerateErrorResponse(RCodes.SERVFAIL, query);
+        await SendToClientAsync(result, CancellationToken.None, errorResponse);
+        _logger.LogMessage(result.RemoteEndPoint, query.QuestionRecord!.Qname, query.QuestionRecord.Qtype,
+            nameof(Verdicts.forwarded), "SERVFAIL");
     }
 
     private byte[] BuildRequest(QueryRecord query)
