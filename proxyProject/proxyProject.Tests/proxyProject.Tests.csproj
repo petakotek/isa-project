@@ -24,4 +24,8 @@
       <ProjectReference Include="..\proxyProject\proxyProject.csproj" />
     </ItemGroup>
 
+    <ItemGroup>
+      <None Update="Fixtures/**/*" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+
 </Project>

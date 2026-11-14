@@ -1,0 +1,6 @@
+$ORIGIN sub.proxy.test.
+$TTL 1800
+@ IN SOA ns.sub.proxy.test. hostmaster.sub.proxy.test. 1 3600 600 86400 120
+@ IN NS ns.sub.proxy.test.
+ns IN A 192.0.2.54
+www IN A 192.0.2.99

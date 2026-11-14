@@ -1,0 +1,13 @@
+$ORIGIN proxy.test.
+$TTL 3600
+@ IN SOA ns.proxy.test. hostmaster.proxy.test. 1 3600 600 86400 300
+@ IN NS ns.proxy.test.
+@ IN MX 10 mail.proxy.test.
+ns IN A 192.0.2.53
+mail IN A 192.0.2.25
+www IN A 192.0.2.10
+www IN A 192.0.2.11
+www IN AAAA 2001:db8::10
+alias IN CNAME www.proxy.test.
+short 60 IN A 192.0.2.30
+www.sub IN A 192.0.2.40

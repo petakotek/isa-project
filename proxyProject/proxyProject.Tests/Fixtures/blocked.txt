@@ -1,0 +1,3 @@
+# Domains deliberately outside the local zones.
+ads.blocked.test
+0.0.0.0 tracker.blocked.test telemetry.blocked.test.
