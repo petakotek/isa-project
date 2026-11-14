@@ -16,13 +16,13 @@ public static class Message
     private const int QTYPE_AXFR = 252;
     private const int QCLASS_IN = 1;
     
-    public static QueryRecord? CheckMessage(EndPoint sender, SocketReceiveFromResult result, byte[] buffer)
+    public static QueryRecord? CheckMessage(EndPoint sender, byte[] buffer)
     {
         QueryRecord queryRecord = new QueryRecord();
         Logger logger = new Logger();
         
         // CHECK #1 ---------------------------------------
-        if (result.ReceivedBytes < 12)
+        if (buffer.Length < 12)
         {
             logger.LogMessage(sender, "-", -1, nameof(Verdicts.dropped), "-");
             return null;
