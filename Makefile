@@ -11,7 +11,7 @@ test:
 	dotnet test ./proxyProject/proxyProject.Tests
 
 clean:
-	rm -rf ./bin ./obj ./$(EXECUTABLE) isa-dnsproxy isa-dnsproxy.pdb
+	rm -rf ./proxyProject/proxyProject/bin ./proxyProject/proxyProject/obj ./$(EXECUTABLE) isa-dnsproxy isa-dnsproxy.pdb ./proxyProject/proxyProject.Tests/bin ./proxyProject/proxyProject.Tests/obj
 
 NixDevShellName:
 	@echo "csharp"

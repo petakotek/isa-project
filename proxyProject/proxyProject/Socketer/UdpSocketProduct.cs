@@ -46,28 +46,15 @@ public class UdpSocketProduct : ISocketProduct
 
             LogStartReceiving(); // intro listening message log
             
-            while (!cancellationToken.IsCancellationRequested)
+            while (true)
             {
-                try
+                var result = await _socket.ReceiveFromAsync(buffer.AsMemory(), sender, cancellationToken);
+                byte[] data = buffer[..result.ReceivedBytes];
+            
+                _ = Task.Run(async () =>
                 {
-                    var result = await _socket.ReceiveFromAsync(buffer.AsMemory(), sender, cancellationToken);
-                    byte[] data = buffer[..result.ReceivedBytes];
-                    
-                    _ = Task.Run(async () =>
-                    {
-                        await ParseClientRequest(blockedDomains, zoneArguments, upstream, cancellationToken, result, data);
-                    }, cancellationToken);
-                    
-                }
-                catch (OperationCanceledException)
-                    when (cancellationToken.IsCancellationRequested)
-                {
-                    break;
-                }
-                catch (Exception)
-                {
-                    break;
-                }
+                    await ParseClientRequest(blockedDomains, zoneArguments, upstream, cancellationToken, result, data);
+                }, cancellationToken);
             }
         }
     }
@@ -161,7 +148,8 @@ public class UdpSocketProduct : ISocketProduct
         var zoneFile = zoneArguments
             .Where(zone => questionName.Equals(zone.Origin, StringComparison.OrdinalIgnoreCase) ||
                            questionName.EndsWith("." + zone.Origin, StringComparison.OrdinalIgnoreCase))
-            .OrderByDescending(zone => zone.Origin!.Length).FirstOrDefault();
+            .OrderByDescending(zone => zone.Origin!.Length)
+            .FirstOrDefault();
 
         if (zoneFile is not null)
         {
@@ -272,9 +260,8 @@ public class UdpSocketProduct : ISocketProduct
         
         if (!answerEveryType && nameExists && row!.Type == _dictionaryRev["CNAME"] && query.QuestionRecord.Qtype != _dictionaryRev["CNAME"])
         {
-            var visitedNames = new HashSet<string>();
             answers = answers.Concat(GetCNameAnswers(row, query, zoneFile, ref answersCount, 1,
-                zoneArguments, ref nameExists, ref addSoa, ref visitedNames)).ToArray();
+                zoneArguments, ref nameExists, ref addSoa)).ToArray();
         }
         
         foreach (var record in records)
@@ -282,9 +269,8 @@ public class UdpSocketProduct : ISocketProduct
             row = record;
             if (nameExists && row.Type == _dictionaryRev["CNAME"] && query.QuestionRecord.Qtype != _dictionaryRev["CNAME"])
             {
-                var visitedNames = new HashSet<string>();
                 answers = answers.Concat(GetCNameAnswers(row, query, zoneFile, ref answersCount, 1,
-                    zoneArguments, ref nameExists, ref addSoa, ref visitedNames)).ToArray();
+                    zoneArguments, ref nameExists, ref addSoa)).ToArray();
             }
             else
             {
@@ -332,9 +318,9 @@ public class UdpSocketProduct : ISocketProduct
     }
 
     private byte[] GetCNameAnswers(ZoneFileRowStruct row, QueryRecord query, ZoneFileArguments? zoneFile,
-        ref int answersCount, int hop, List<ZoneFileArguments> zoneArguments, ref bool nameExists, ref bool addSoa,
-        ref HashSet<string> visitedNames)
+        ref int answersCount, int hop, List<ZoneFileArguments> zoneArguments, ref bool nameExists, ref bool addSoa)
     {
+        var visitedNames = new HashSet<string>();
         byte[] answers;
         answers = GenerateRRecords(row, ref answersCount);
         visitedNames.Add(row.Owner);
@@ -342,27 +328,32 @@ public class UdpSocketProduct : ISocketProduct
         {
             if (hop >= 8)
             {
-                // uz jsem dosahl 8 hopu, dal nemohu a v mezicase jsem nenarazil na nenalezene jmeno
+                // already reached 8 hops
                 break;
             }
             byte[] currentAnswer = [];
             string cname = ((CNameRecord)row.RData!).CName;
-            var rowToCheck = zoneFile!.Rows[cname].FirstOrDefault(type => type.Type == query.QuestionRecord!.Qtype);
-            if (rowToCheck is null) // current CNAME record doesnt have type I want (A, AAAA etc.)
+            
+            var rowToCheck = zoneFile!.Rows[cname]
+                .Where(type => type.Type == query.QuestionRecord!.Qtype)
+                .ToArray();
+
+            if (rowToCheck.Length == 0) // current CNAME record doesnt have type I want (A, AAAA etc.)
             {
-                rowToCheck = zoneFile.Rows[cname].FirstOrDefault();
-                if (rowToCheck is not null)
+                var currentRow = zoneFile.Rows[cname].FirstOrDefault();
+                if (currentRow is not null)
                 {
-                    if (rowToCheck.Type == _dictionaryRev["CNAME"])
+                    if (currentRow.Type == _dictionaryRev["CNAME"])
                     {
-                        if (visitedNames.Contains(rowToCheck.Owner))
+                        if (visitedNames.Contains(currentRow.Owner))
                         {
                             break; // cycle
                         }
-                        currentAnswer = GenerateRRecords(rowToCheck, ref answersCount);
+
+                        currentAnswer = GenerateRRecords(currentRow, ref answersCount);
                         answers = answers.Concat(currentAnswer).ToArray();
-                        visitedNames.Add(rowToCheck.Owner);
-                        row = rowToCheck;
+                        visitedNames.Add(currentRow.Owner);
+                        row = currentRow;
                         hop++;
                         continue;
                     }
@@ -370,18 +361,20 @@ public class UdpSocketProduct : ISocketProduct
                     // if ANY included, its valid because it is not CNAME anymore
                     if (query.QuestionRecord!.Qtype == _dictionaryRev["*"])
                     {
-                        if (visitedNames.Contains(rowToCheck.Owner))
+                        if (visitedNames.Contains(currentRow.Owner))
                         {
                             break; // cycle
                         }
-                        currentAnswer = GenerateRRecords(rowToCheck, ref answersCount);
+
+                        currentAnswer = GenerateRRecords(currentRow, ref answersCount);
                         answers = answers.Concat(currentAnswer).ToArray();
                         break;
                     }
-                    
+
                     addSoa = true;
                     break;
                 }
+
                 zoneFile = GetZoneFileWhereName(cname, zoneArguments);
                 if (zoneFile == null)
                 {
@@ -389,54 +382,15 @@ public class UdpSocketProduct : ISocketProduct
                     nameExists = false;
                     break; // not found
                 }
-                
-                cname += '.';
-                rowToCheck = zoneFile.Rows[cname].FirstOrDefault();
-                // Console.WriteLine(rowToCheck.Owner);
-                if (rowToCheck!.Type == query.QuestionRecord!.Qtype)
-                {
-                    if (visitedNames.Contains(rowToCheck.Owner))
-                    {
-                        break; // cycle
-                    }
-                    currentAnswer = GenerateRRecords(rowToCheck, ref answersCount);
-                    answers = answers.Concat(currentAnswer).ToArray();
-                    break;
-                }
-                if (rowToCheck.Type == _dictionaryRev["CNAME"])
-                {
-                    if (visitedNames.Contains(rowToCheck.Owner))
-                    {
-                        break; // cycle
-                    }
-                    currentAnswer = GenerateRRecords(rowToCheck, ref answersCount);
-                    answers = answers.Concat(currentAnswer).ToArray();
-                    visitedNames.Add(rowToCheck.Owner);
-                    row = rowToCheck;
-                    hop++;
-                    continue;
-                }
-                // if ANY included, its valid because it is not CNAME anymore
-                if (query.QuestionRecord!.Qtype == _dictionaryRev["*"])
-                {
-                    if (visitedNames.Contains(rowToCheck.Owner))
-                    {
-                        break; // cycle
-                    }
-                    currentAnswer = GenerateRRecords(rowToCheck, ref answersCount);
-                    answers = answers.Concat(currentAnswer).ToArray();
-                    break;
-                }
-                addSoa = true;
-                break; // not found
             }
-            if (visitedNames.Contains(rowToCheck.Owner))
+           
+            foreach (var record in rowToCheck)
             {
-                break; // cycle
+                currentAnswer = GenerateRRecords(record, ref answersCount);
+                answers = answers.Concat(currentAnswer).ToArray();
             }
-            currentAnswer = GenerateRRecords(rowToCheck, ref answersCount);
-            answers = answers.Concat(currentAnswer).ToArray();
-            break;
+            
+            break; // end
         }
 
         return answers;
@@ -693,10 +647,16 @@ public class UdpSocketProduct : ISocketProduct
             }
             
             dnsPacket = await response.Content.ReadAsByteArrayAsync(cancellationToken);
+            int rcodeResponse = dnsPacket[3] & 0b1111;
+            if (!CheckQueryName(dnsPacket, query.QuestionRecord!.QuestionNameData!))
+            {
+                await SendServFail(query, result);
+                return;
+            }
             if (dnsPacket.Length >= 12)
             {
                 _logger.LogMessage(result.RemoteEndPoint, query.QuestionRecord!.Qname, query.QuestionRecord.Qtype,
-                    nameof(Verdicts.forwarded), "NOERROR");
+                    nameof(Verdicts.forwarded), rcodeResponse.ToString());
             
                 BinaryPrimitives.WriteUInt16BigEndian(dnsPacket.AsSpan(0, 2), query.HeaderRecord!.HeaderId);
             }
@@ -713,6 +673,15 @@ public class UdpSocketProduct : ISocketProduct
         }
         
         await SendToClientAsync(result, cancellationToken, dnsPacket);
+    }
+
+    private bool CheckQueryName(byte[] dnsPacket, byte[] questionNameData)
+    {
+        int length = questionNameData.Length;
+        
+        return dnsPacket
+            .AsSpan(12, length)
+            .SequenceEqual(questionNameData);
     }
 
     private async Task SendServFail(QueryRecord query, SocketReceiveFromResult result)
