@@ -22,7 +22,7 @@ public static class Program
         var addressOption =
             setter.SetCommand<string>("-a", "literal IPv4 or IPv6 address ", ArgumentArity.ExactlyOne);
         var zoneFileOption =
-            setter.SetCommand<string[]>("-z", "Zone file",  ArgumentArity.OneOrMore, true);
+            setter.SetCommand<string[]>("-z", "Zone file",  ArgumentArity.OneOrMore);
         var blockListFileOption =
             setter.SetCommand<string[]>("-b", "Block list",  ArgumentArity.OneOrMore);
         var timeoutOption =
@@ -81,9 +81,6 @@ public static class Program
             }
         }
         
-        PrintBlock(blockedDomains);
-
-
         // zone files save
         ZoneRepository zoneRepository = new ZoneRepository();
         List<ZoneFileArguments> zoneArgumentsArray = [];
@@ -111,19 +108,5 @@ public static class Program
         await Task.WhenAll(tcpTask, udpTask);
         
         return 0;
-    }
-
-    private static void PrintBlock(List<LinkedList<string>> blockedDomains)
-    {
-        Console.Write("blocked: ");
-        foreach (var domains in blockedDomains)
-        {
-            foreach (var domain in domains)
-            {
-                Console.Write(domain + " ");
-            }
-            Console.WriteLine();
-        }
-        Console.WriteLine();
     }
 }
