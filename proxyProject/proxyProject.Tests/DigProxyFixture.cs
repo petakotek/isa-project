@@ -20,6 +20,13 @@ public sealed class DigProxyFixture : IAsyncLifetime
             await Run("dig", ["-v"]);
             Directory.CreateDirectory(_directory);
             var fixtures = Path.Combine(AppContext.BaseDirectory, "Fixtures");
+            var zoneFile = Path.Combine(_directory, "proxy.test.zone");
+            File.Copy(Path.Combine(fixtures, "proxy.test.zone"), zoneFile);
+            // Even with name compression, the large AAAA RRset exceeds 1232 octets.
+            foreach (var (name, count) in new[] { ("small", 9), ("medium", 24), ("large", 80) })
+                await File.AppendAllLinesAsync(zoneFile, Enumerable.Range(1, count)
+                    .Select(i => $"{name} IN AAAA 2001:db8::{i:x}"));
+
             // Ask the OS for a free, unprivileged TCP port; the proxy also binds UDP on it.
             using (var listener = new TcpListener(IPAddress.Loopback, 0))
             {
@@ -35,7 +42,7 @@ public sealed class DigProxyFixture : IAsyncLifetime
                 "--depsfile", Path.Combine(AppContext.BaseDirectory, "proxyProject.Tests.deps.json"),
                 typeof(Program).Assembly.Location,
                 "-u", "http://127.0.0.1:1/dns-query", "-a", "127.0.0.1", "-p", _port.ToString(),
-                "-w", "1", "-z", Path.Combine(fixtures, "proxy.test.zone"),
+                "-w", "1", "-z", zoneFile,
                 "-z", Path.Combine(fixtures, "sub.proxy.test.zone"),
                 "-b", Path.Combine(fixtures, "blocked.txt")
             ]);

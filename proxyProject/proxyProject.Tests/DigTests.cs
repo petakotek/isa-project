@@ -137,6 +137,74 @@ public abstract class DigTransportTests
         Assert.DoesNotContain("OPT PSEUDOSECTION", reply);
     }
 
+    [Theory]
+    [InlineData(0)] // No OPT: 512 octets.
+    [InlineData(128)] // OPT sizes below 512 are treated as 512.
+    [InlineData(512)]
+    [InlineData(768)]
+    [InlineData(1232)]
+    [InlineData(4096)] // OPT sizes above 1232 are capped at 1232.
+    public async Task LargeResponse_RespectsUdpLimitWithoutTruncatingTcp(int advertisedSize)
+    {
+        const string name = "large.proxy.test";
+        var reply = await SizeQuery(name, advertisedSize);
+
+        if (_tcp)
+        {
+            AssertFullSizeAnswer(reply, name, 80);
+            Assert.True(MessageSize(reply) > 1232, reply);
+        }
+        else
+        {
+            AssertTruncatedAnswer(reply, name, advertisedSize);
+        }
+    }
+
+    [Fact]
+    public async Task EdnsSizeBelow512_StillAllowsResponseUpTo512Octets()
+    {
+        var reply = await SizeQuery("small.proxy.test", 128);
+
+        AssertFullSizeAnswer(reply, "small.proxy.test", 9);
+        Assert.InRange(MessageSize(reply), 129, 512);
+    }
+
+    [Fact]
+    public async Task MediumResponse_Uses512WithoutOptAnd1232WithOpt()
+    {
+        const string name = "medium.proxy.test";
+        var withOpt = await SizeQuery(name, 1232);
+        AssertFullSizeAnswer(withOpt, name, 24);
+        Assert.InRange(MessageSize(withOpt), 513, 1232);
+
+        var withoutOpt = await SizeQuery(name, 0);
+        if (_tcp)
+            AssertFullSizeAnswer(withoutOpt, name, 24);
+        else
+            AssertTruncatedAnswer(withoutOpt, name, 0);
+    }
+
+    [Fact]
+    public async Task EdnsAdvertisedSize_TruncatesOnlyWhenResponseExceedsLimit()
+    {
+        const string name = "medium.proxy.test";
+        var full = await SizeQuery(name, 1232);
+        AssertFullSizeAnswer(full, name, 24);
+        var size = MessageSize(full);
+        Assert.InRange(size, 513, 1232);
+
+        // Measure the actual wire size so this boundary test also works with name compression.
+        var atLimit = await SizeQuery(name, size);
+        AssertFullSizeAnswer(atLimit, name, 24);
+        Assert.Equal(size, MessageSize(atLimit));
+
+        var overLimit = await SizeQuery(name, size - 1);
+        if (_tcp)
+            AssertFullSizeAnswer(overLimit, name, 24);
+        else
+            AssertTruncatedAnswer(overLimit, name, size - 1);
+    }
+
     [Fact]
     public async Task UnsupportedClass_ReturnsNotimp()
     {
@@ -162,6 +230,53 @@ public abstract class DigTransportTests
     {
         var reply = await Query(name, type, status: "NXDOMAIN", authoritative: false);
         Assert.Contains("ANSWER: 0", reply);
+    }
+
+    private async Task<string> SizeQuery(string name, int advertisedSize)
+    {
+        var reply = await Query(name, "AAAA", options:
+        [
+            advertisedSize == 0 ? "+noedns" : $"+bufsize={advertisedSize}",
+            "+question", "+additional", "+stats", "+qid=4242", "+cdflag"
+        ]);
+        Assert.Contains("opcode: QUERY, status: NOERROR, id: 4242", reply);
+        Assert.Contains("cd", Flags(reply));
+        Assert.Matches($@"(?m)^;{Regex.Escape(name)}\.\s+IN\s+AAAA\s*$", reply);
+        Assert.Contains($"ADDITIONAL: {(advertisedSize == 0 ? 0 : 1)}", reply);
+        if (advertisedSize == 0)
+            Assert.DoesNotContain("OPT PSEUDOSECTION", reply);
+        else
+            Assert.Contains("OPT PSEUDOSECTION", reply);
+        return reply;
+    }
+
+    private static void AssertFullSizeAnswer(string reply, string name, int count)
+    {
+        Assert.DoesNotContain("tc", Flags(reply));
+        Assert.Contains($"QUERY: 1, ANSWER: {count}, AUTHORITY: 0,", reply);
+        for (var i = 1; i <= count; i++)
+            AssertRecord(reply, name + ".", "AAAA", $"2001:db8::{i:x}");
+    }
+
+    private static void AssertTruncatedAnswer(string reply, string name, int advertisedSize)
+    {
+        Assert.Contains("tc", Flags(reply));
+        Assert.Contains("QUERY: 1, ANSWER: 0, AUTHORITY: 0,", reply);
+        Assert.DoesNotContain("ANSWER SECTION:", reply);
+        Assert.DoesNotContain("AUTHORITY SECTION:", reply);
+        // A fresh header, the complete question and (only with EDNS) the proxy's OPT.
+        // Exact length also rejects a datagram merely cut off at the client's limit.
+        var expectedSize = 12 + name.Length + 2 + 4 + (advertisedSize == 0 ? 0 : 11);
+        Assert.Equal(expectedSize, MessageSize(reply));
+        if (advertisedSize != 0)
+            Assert.Matches(@"; EDNS: version: 0, flags:; udp: 1232\b", reply);
+    }
+
+    private static int MessageSize(string reply)
+    {
+        var match = Regex.Match(reply, @";; MSG SIZE\s+rcvd: (\d+)");
+        Assert.True(match.Success, reply);
+        return int.Parse(match.Groups[1].Value);
     }
 
     private static string[] Flags(string reply) =>

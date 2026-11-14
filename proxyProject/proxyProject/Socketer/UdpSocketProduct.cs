@@ -62,28 +62,26 @@ public class UdpSocketProduct : ISocketProduct
             response = _tools.ParseResponse(query);
             if (response.Length >= 12)
             {
-                await SendToClientAsync(result, cancellationToken, response);
+                await SendToClientAsync(result, cancellationToken, response, query);
             }
             return;
         }
-                    
-        if (blockedDomains is not null)
-        {
-            response = _tools.CheckBlockedDomains(result.RemoteEndPoint, query, blockedDomains);
-        }
+        
         if (zoneArguments is not null)
         {
-            var current = response;
             response = _tools.CheckLoadedZones(result.RemoteEndPoint, query, zoneArguments);
+        }
+        if (blockedDomains is not null)
+        {
             if (response.Length < 12)
             {
-                response = current;
+                response = _tools.CheckBlockedDomains(result.RemoteEndPoint, query, blockedDomains);
             }
         }
 
         if (response.Length >= 12)
         {
-            await SendToClientAsync(result, cancellationToken, response);
+            await SendToClientAsync(result, cancellationToken, response, query);
             return;
         }
         
@@ -130,8 +128,43 @@ public class UdpSocketProduct : ISocketProduct
     }
     
     public async Task SendToClientAsync(SocketReceiveFromResult result,
-        CancellationToken cancellationToken, byte[] response)
+        CancellationToken cancellationToken, byte[] response, QueryRecord query)
     {
+        int limit = 512;
+        var isOpt = query.GenerateOpt
+            ? query.AdditionalRecords?.FirstOrDefault(record => record.Type == 41 && record.Name == ".")
+            : null;
+        
+        if (isOpt is not null)
+        {
+            limit = Math.Clamp((int)isOpt.RecordClass, 512, 1232);
+        }
+
+        if (response.Length > limit)
+        {
+            byte[] question = query.QuestionRecord!.QuestionData!;
+            byte[] optRR = [];
+            if (isOpt is not null)
+            {
+                optRR = _tools.CreateOptRecord();
+            }
+
+            byte[] truncatedResponse = new byte[12 + question.Length + optRR.Length];
+            response.AsSpan(0, 12).CopyTo(truncatedResponse);
+            truncatedResponse[2] |= 0x02; // TC setup
+            
+            BinaryPrimitives.WriteUInt16BigEndian(truncatedResponse.AsSpan(4, 2), 1);
+            BinaryPrimitives.WriteUInt16BigEndian(truncatedResponse.AsSpan(6, 2), 0);
+            BinaryPrimitives.WriteUInt16BigEndian(truncatedResponse.AsSpan(8, 2), 0);
+            if (isOpt is not null)
+            {
+                BinaryPrimitives.WriteUInt16BigEndian(truncatedResponse.AsSpan(10, 2), 1);
+            }
+            question.CopyTo(truncatedResponse, 12);
+            optRR.CopyTo(truncatedResponse, 12 + question.Length);
+            response = truncatedResponse;
+        }
+        
         await _socket.SendToAsync(
             response.AsMemory(),
             SocketFlags.None,
@@ -188,13 +221,13 @@ public class UdpSocketProduct : ISocketProduct
             return;
         }
         
-        await SendToClientAsync(result, cancellationToken, dnsPacket);
+        await SendToClientAsync(result, cancellationToken, dnsPacket, query);
     }
     
     private async Task SendServFail(QueryRecord query, SocketReceiveFromResult result)
     {
         byte[] errorResponse = _tools.GenerateErrorResponse(RCodes.SERVFAIL, query);
-        await SendToClientAsync(result, CancellationToken.None, errorResponse);
+        await SendToClientAsync(result, CancellationToken.None, errorResponse, query);
         _logger.LogMessage(result.RemoteEndPoint, query.QuestionRecord!.Qname, query.QuestionRecord.Qtype,
             nameof(Verdicts.forwarded), "SERVFAIL");
     }
