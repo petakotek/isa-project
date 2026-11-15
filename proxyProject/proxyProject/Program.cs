@@ -46,6 +46,7 @@ public static class Program
         if (parseResult.Errors.Count > 0)
         {
             // EX_USAGE 64
+            Console.Error.WriteLine("Entered invalid or missing command. Try --help for more.");
             return 64;
         }
         var zonelistFiles = parseResult.GetValue(zoneFileOption);
@@ -59,6 +60,7 @@ public static class Program
         if (!Uri.TryCreate(upstream, UriKind.Absolute, out var upstreamUrl))
         {
             // EX_USAGE 64
+            Console.Error.WriteLine("Invalid URL entered, should be http(s). Try --help for more.");
             return 64;
         }
         
@@ -102,10 +104,19 @@ public static class Program
         {
             return 69;
         }
-        
+
+        CancellationTokenSource token = new CancellationTokenSource();
         Task tcpTask = tcpProduct.StartReceive(blockedDomains, zoneArgumentsArray, upstreamUrl);
         Task udpTask = udpProduct.StartReceive(blockedDomains, zoneArgumentsArray, upstreamUrl);
-        await Task.WhenAll(tcpTask, udpTask);
+
+        try
+        {
+            await Task.WhenAll(tcpTask, udpTask);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            
+        }
         
         return 0;
     }

@@ -57,7 +57,6 @@ public static class ZoneValidator
             if (line.Contains("SOA"))
             {
                 var label = Regex.Replace(line.Split()[0], "[^0-9a-zA-Z .]+", "");
-                Console.WriteLine(label);
                 if (label == "@")
                 {
                     throw new ArgumentException("Origin not found");
@@ -279,7 +278,7 @@ public static class ZoneValidator
                 row.Type = dnsUnsupportedTypes[unsupported];
                 Console.Error.WriteLine($"Warning: {_fileUrl}:{lines.IndexOf(line)} contains unsupported types {row.Owner} > {unsupported}");
             }
-            // Console.WriteLine(row);
+            
             rows.Add(row);
         }
         

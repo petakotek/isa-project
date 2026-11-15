@@ -1,7 +1,6 @@
 using System.Buffers.Binary;
 using System.Net;
 using System.Net.Sockets;
-using proxyProject.Debug;
 using proxyProject.Enums;
 
 namespace proxyProject.Socketer;
@@ -19,19 +18,16 @@ public static class Message
     public static QueryRecord? CheckMessage(EndPoint sender, byte[] buffer)
     {
         QueryRecord queryRecord = new QueryRecord();
-        Logger logger = new Logger();
         
         // CHECK #1 ---------------------------------------
         if (buffer.Length < 12)
         {
-            logger.LogMessage(sender, "-", -1, nameof(Verdicts.dropped), "-");
             return null;
         }
         // CHECK #2 ---------------------------------------
         var qr = ReadBite(buffer[2], 7);
         if (qr == 1)
         {
-            logger.LogMessage(sender, "-", -1, nameof(Verdicts.dropped), "-");
             return null;
         }
         
@@ -55,7 +51,6 @@ public static class Message
         if (opcode != OPCODE_QUERY)
         {
             queryRecord.ErrorNumber = RCodes.NOTIMP; // error where message check failed
-            logger.LogMessage(sender, "-", -1, nameof(Verdicts.invalid), "NOTIMP");
             return queryRecord;
         }
 
@@ -63,7 +58,6 @@ public static class Message
         if (queryRecord.HeaderRecord.QdCount != 1)
         {
             queryRecord.ErrorNumber = RCodes.FORMERR;
-            logger.LogMessage(sender, "-", -1, nameof(Verdicts.invalid), "FORMERR");
             return queryRecord;
         }
         
@@ -73,7 +67,6 @@ public static class Message
         if (!CheckQuestionSection(buffer[HEADER_SECTION_BYTES..], ref questionRecord, ref startOffset))
         {
             queryRecord.ErrorNumber = RCodes.FORMERR;
-            logger.LogMessage(sender, "-", -1, nameof(Verdicts.invalid), "FORMERR");
             return queryRecord;
         }
 
@@ -95,7 +88,6 @@ public static class Message
                 if (record.Type is OPT_RECORD_TYPE) // an OPT outside the additional section
                 {
                     queryRecord.ErrorNumber = RCodes.FORMERR;
-                    logger.LogMessage(sender, questionRecord.Qname, questionRecord.Qtype, nameof(Verdicts.invalid), "FORMERR");
                     return queryRecord;
                 }
             }
@@ -111,7 +103,6 @@ public static class Message
                 if (record.Type is OPT_RECORD_TYPE) // an OPT outside the additional section 
                 {
                     queryRecord.ErrorNumber = RCodes.FORMERR;
-                    logger.LogMessage(sender, questionRecord.Qname, questionRecord.Qtype, nameof(Verdicts.invalid), "FORMERR");
                     return queryRecord;
                 }
             }
@@ -136,7 +127,6 @@ public static class Message
                 {
                     queryRecord.GenerateOpt = false; // do not pass test 6, so no opt in additional record
                     queryRecord.ErrorNumber = RCodes.FORMERR;
-                    logger.LogMessage(sender, questionRecord.Qname, questionRecord.Qtype, nameof(Verdicts.invalid), "FORMERR");
                     return queryRecord;
                 }
             }
@@ -148,7 +138,6 @@ public static class Message
         if (questionRecord.Qclass != QCLASS_IN)
         {
             queryRecord.ErrorNumber = RCodes.NOTIMP;
-            logger.LogMessage(sender, questionRecord.Qname, questionRecord.Qtype, nameof(Verdicts.invalid), "NOTIMP");
             return queryRecord;
         }
 
@@ -156,7 +145,6 @@ public static class Message
         if (questionRecord.Qtype == QTYPE_IXFR || questionRecord.Qtype == QTYPE_AXFR) //TODO: otestovat u TCP AXFR
         {
             queryRecord.ErrorNumber = RCodes.REFUSED;
-            logger.LogMessage(sender, questionRecord.Qname, questionRecord.Qtype, nameof(Verdicts.invalid), "REFUSED");
         }
         
         return queryRecord;

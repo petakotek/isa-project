@@ -43,18 +43,23 @@ public class UdpSocketProduct : ISocketProduct
             
                 _ = Task.Run(async () =>
                 {
-                    await ParseClientRequest(blockedDomains, zoneArguments, upstream, cancellationToken, result, data);
+                    await ParseClientRequestAsync(blockedDomains, zoneArguments, upstream, cancellationToken, result, data);
                 }, cancellationToken);
             }
         }
     }
 
-    private async Task ParseClientRequest(List<LinkedList<string>>? blockedDomains, List<ZoneFileArguments>? zoneArguments, Uri upstream,
+    private async Task ParseClientRequestAsync(List<LinkedList<string>>? blockedDomains, List<ZoneFileArguments>? zoneArguments, Uri upstream,
         CancellationToken cancellationToken, SocketReceiveFromResult result, byte[] data)
     {
+        string verdict = nameof(Verdicts.local);
         var query = Message.CheckMessage(result.RemoteEndPoint, data);
         if (query is null)
+        {
+            _logger.LogMessage(result.RemoteEndPoint, "-", -1, nameof(Verdicts.dropped), "-");
             return;
+        }
+            
 
         byte[] response = [];
         if (query.ErrorNumber != 0) // an error occurs
@@ -62,6 +67,7 @@ public class UdpSocketProduct : ISocketProduct
             response = _tools.ParseResponse(query);
             if (response.Length >= 12)
             {
+                _logger.LogMessage(result.RemoteEndPoint, "-", -1, nameof(Verdicts.invalid), "NOTIMP");
                 await SendToClientAsync(result, cancellationToken, response, query);
             }
             return;
@@ -69,18 +75,22 @@ public class UdpSocketProduct : ISocketProduct
         
         if (zoneArguments is not null)
         {
+            verdict = nameof(Verdicts.local);
             response = _tools.CheckLoadedZones(result.RemoteEndPoint, query, zoneArguments);
         }
         if (blockedDomains is not null)
         {
             if (response.Length < 12)
             {
+                verdict = nameof(Verdicts.blocked);
                 response = _tools.CheckBlockedDomains(result.RemoteEndPoint, query, blockedDomains);
             }
         }
 
         if (response.Length >= 12)
         {
+            int rcode = response[3] & 0x0F;
+            _logger.LogMessage(result.RemoteEndPoint, query.QuestionRecord!.Qname, query.QuestionRecord.Qtype, verdict, rcode.ToString());
             await SendToClientAsync(result, cancellationToken, response, query);
             return;
         }
@@ -89,7 +99,14 @@ public class UdpSocketProduct : ISocketProduct
         var upstreamCancellationToken = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadlineToken.Token);
         try
         {
-            await SendToUpstream(upstream, query, result, upstreamCancellationToken.Token);
+           var upstreamData = await GetUpstreamDataAsync(upstream, query, result, upstreamCancellationToken.Token);
+           if (upstreamData.Length < 12)
+           {
+               return;
+           }
+           int rcode = upstreamData[3] & 0x0F;
+           _logger.LogMessage(result.RemoteEndPoint, query.QuestionRecord!.Qname, query.QuestionRecord.Qtype, nameof(Verdicts.forwarded), rcode.ToString());
+           await SendToClientAsync(result, cancellationToken, upstreamData, query);
         }
         catch (OperationCanceledException) when (upstreamCancellationToken.IsCancellationRequested)
         {
@@ -172,7 +189,7 @@ public class UdpSocketProduct : ISocketProduct
             cancellationToken);
     }
     
-    private async Task SendToUpstream(Uri upstream, QueryRecord query, SocketReceiveFromResult result,
+    private async Task<byte[]> GetUpstreamDataAsync(Uri upstream, QueryRecord query, SocketReceiveFromResult result,
         CancellationToken cancellationToken)
     {
         if (_httpClient.BaseAddress is null)
@@ -192,36 +209,32 @@ public class UdpSocketProduct : ISocketProduct
             if (!response.IsSuccessStatusCode)
             {
                 await SendServFail(query, result);
-                return;
+                return [];
             }
             
             dnsPacket = await response.Content.ReadAsByteArrayAsync(cancellationToken);
-            int rcodeResponse = dnsPacket[3] & 0b1111;
             if (!_tools.CheckQueryName(dnsPacket, query.QuestionRecord!.QuestionNameData!))
             {
                 await SendServFail(query, result);
-                return;
+                return [];
             }
             if (dnsPacket.Length >= 12)
             {
-                _logger.LogMessage(result.RemoteEndPoint, query.QuestionRecord!.Qname, query.QuestionRecord.Qtype,
-                    nameof(Verdicts.forwarded), rcodeResponse.ToString());
-            
                 BinaryPrimitives.WriteUInt16BigEndian(dnsPacket.AsSpan(0, 2), query.HeaderRecord!.HeaderId);
             }
             else
             {
                 await SendServFail(query, result);
-                return;
+                return [];
             }
         }
         catch (Exception)
         {
             await SendServFail(query, result);
-            return;
+            return [];
         }
-        
-        await SendToClientAsync(result, cancellationToken, dnsPacket, query);
+
+        return dnsPacket;
     }
     
     private async Task SendServFail(QueryRecord query, SocketReceiveFromResult result)

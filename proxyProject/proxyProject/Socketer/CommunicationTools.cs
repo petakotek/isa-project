@@ -1,7 +1,6 @@
 using System.Buffers.Binary;
 using System.Net;
 using System.Net.Http.Headers;
-using System.Net.Sockets;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using proxyProject.Debug;
@@ -144,18 +143,6 @@ public class CommunicationTools
             var soaRow = zoneFile.Rows[zoneFile.Origin!].FirstOrDefault(type => type.Type == _dictionaryRev["SOA"]);
             authorities = GenerateRRecords(soaRow!, ref authoritiesCount, isSoa: true);
         }
-        
-        if (nameExists)
-        {
-            _logger.LogMessage(client, query.QuestionRecord.Qname, query.QuestionRecord.Qtype,
-                nameof(Verdicts.local), "NOERROR");
-        }
-        else
-        {
-            _logger.LogMessage(client, query.QuestionRecord.Qname, query.QuestionRecord.Qtype,
-                nameof(Verdicts.local), "NXDOMAIN");
-        }
-        
         BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(6, 2), (ushort)answersCount); // Answer count
         BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(8, 2), (ushort)authoritiesCount); // Authority count
         BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(4, 2), query.HeaderRecord!.QdCount); // Question count
@@ -426,9 +413,6 @@ public class CommunicationTools
                 if (!matches)
                     continue;
 
-                _logger.LogMessage(client, query.QuestionRecord.Qname, query.QuestionRecord.Qtype,
-                    nameof(Verdicts.blocked), "NXDOMAIN");
-
                 byte[] response =
                     GenerateErrorResponse(RCodes.NXDOMAIN, query);
                 
@@ -440,6 +424,7 @@ public class CommunicationTools
     public bool CheckQueryName(byte[] dnsPacket, byte[] questionNameData)
     {
         int length = questionNameData.Length;
+        if (dnsPacket.Length < 12 || dnsPacket.Length - 12 < length) return false;
         
         return dnsPacket
             .AsSpan(12, length)
