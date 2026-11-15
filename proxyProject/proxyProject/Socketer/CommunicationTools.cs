@@ -15,7 +15,7 @@ public class CommunicationTools
     
     private readonly Dictionary<string, int> _dictionaryRev = new()
     {
-        {"A", 1}, {"AAAA", 28}, {"MX", 15}, {"SOA", 6}, {"CNAME", 5}, {"NS", 5}, {"ANY", 255}
+        {"A", 1}, {"AAAA", 28}, {"MX", 15}, {"SOA", 6}, {"CNAME", 5}, {"NS", 2}, {"ANY", 255}
     };
     
     public CommunicationTools()
@@ -434,7 +434,7 @@ public class CommunicationTools
     public byte[] BuildHeaderAndFlags(int rCode, bool isLocal, QueryRecord query, bool headerIdZero = false)
     {
         byte[] header = new byte[12];
-        
+        int rcode = rCode;
         if (headerIdZero)
         {
             BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(0, 2), 0);
@@ -444,8 +444,6 @@ public class CommunicationTools
             BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(0, 2), query.HeaderRecord!.HeaderId);
         }
         
-        int rcode = rCode;
-
         int qr = 1;
         int opcode = query.HeaderRecord!.OpCode;
         int rd = query.HeaderRecord.RdFlag;
@@ -484,22 +482,11 @@ public class CommunicationTools
 
     public byte[] BuildRequest(QueryRecord query)
     {
-        byte[] request = [];
-        byte[] header = BuildHeaderAndFlags(rCode: 0, isLocal: false, query, headerIdZero: true);
-        byte[] optRecord = [];
-        
-        if (query.GenerateOpt)
-        {
-            BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(10, 2), query.HeaderRecord!.ArCount);
-            optRecord = CreateOptRecord();
-        }
-        BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(4, 2), query.HeaderRecord!.QdCount);
-        
-        return request
-            .Concat(header)
-            .Concat(query.QuestionRecord!.QuestionData!)
-            .Concat(optRecord)
-            .ToArray();
+        byte[] request = (byte[])query.OriginalData.Clone();
+
+        BinaryPrimitives.WriteUInt16BigEndian(request.AsSpan(0, 2), 0);
+
+        return request;
     }
 
     public byte[] CreateOptRecord(ushort udpPayloadSize = 1232)

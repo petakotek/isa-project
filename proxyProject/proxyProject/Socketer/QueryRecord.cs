@@ -5,6 +5,7 @@ namespace proxyProject.Socketer;
 // this record contains entire Query after message check
 public record QueryRecord()
 {
+    public byte[] OriginalData { get; set; } = [];
     public bool GenerateOpt { get; set; } = false;
     public RCodes ErrorNumber { get; set; } = 0; // error where query was returned
     /// <summary>

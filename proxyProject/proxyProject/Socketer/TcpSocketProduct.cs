@@ -27,25 +27,30 @@ public class TcpSocketProduct : ISocketProduct
 
     public async Task StartReceive(List<LinkedList<string>>? blockedDomains,
         List<ZoneFileArguments>? zoneArguments, Uri upstream,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken)
     {
         using (_socket)
         {
             _socket.Listen();
             LogStartReceiving();
+            var activeClients = new List<Task>();
             try
             {
                 while (!cancellationToken.IsCancellationRequested)
                 {
                     Socket client = await _socket.AcceptAsync(cancellationToken);
-                    _ = HandleClientAsync(client, blockedDomains, zoneArguments,
-                        upstream, cancellationToken);
+                    activeClients.RemoveAll(task => task.IsCompletedSuccessfully);
+
+                    activeClients.Add(HandleClientAsync(
+                        client, blockedDomains, zoneArguments,
+                        upstream, cancellationToken));
                 }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 
             }
+            await Task.WhenAll(activeClients);
         }
     }
 
@@ -83,6 +88,7 @@ public class TcpSocketProduct : ISocketProduct
                     ushort length = BinaryPrimitives.ReadUInt16BigEndian(prefix);
                     if (length < 12)
                     {
+                        _logger.LogMessage(client.RemoteEndPoint!, "-", -1, "dropped", "-");
                         return; // not even header
                     }
 

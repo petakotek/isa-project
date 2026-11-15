@@ -32,6 +32,7 @@ public class Blocker
 
     public LinkedList<string> CheckFileDomains(string currentLine, LinkedList<string> domains)
     {
+        currentLine = currentLine.Replace("\t", " ");
         string[] tokens = currentLine.Split(" ");
         LinkedList<string> validTokens = FindHashTag(tokens);
         var verifiedTokens = VerifyDomainName(validTokens);
@@ -49,9 +50,13 @@ public class Blocker
         int lenght = tokens.Length;
         for (int i = 0; i < lenght; i++)
         {
-            if (String.CompareOrdinal(tokens[i], "#") == 0)
+            if (tokens[i].Contains("#"))
             {
-                return returnList;
+                int idx = tokens[i].LastIndexOf('#');
+                if (idx >= 0)
+                {
+                    tokens[i] = tokens[i][..idx];
+                }
             }
             returnList.AddLast(tokens[i]);
         }
@@ -81,7 +86,7 @@ public class Blocker
 
     private void ProcessVerify(string token, int tokenMaxLength, ref LinkedList<string> validTokensList)
     {
-        if (token.Contains(":") || token.Length > tokenMaxLength || CheckForBlockedDomain(token) || IsIpAdress(token))
+        if (token.Contains(":") || token.Length > tokenMaxLength || CheckForBlockedDomain(token) || IsIpAdress(token) || !token.Contains("."))
         {
             return;
         }
@@ -143,7 +148,7 @@ public class Blocker
             "ip6-allrouters",
             "ip6-allhosts"
         };
-        return restrictedDomains.Any(token.Contains);
+        return restrictedDomains.Any(token.Equals);
     }
     
     private bool IsIpAdress(string token)

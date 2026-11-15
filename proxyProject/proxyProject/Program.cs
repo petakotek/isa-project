@@ -1,5 +1,6 @@
 ﻿using System.CommandLine;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using proxyProject.Tools.Blocker;
 using proxyProject.Tools.CommandSetter;
 using proxyProject.Tools.Zone;
@@ -12,6 +13,24 @@ public static class Program
 {
     public static async Task<int> Main(string[] args)
     {
+        using var shutdown = new CancellationTokenSource();
+        
+        void HandleShutdown(PosixSignalContext context)
+        {
+            context.Cancel = true; // Suppress immediate termination.
+            shutdown.Cancel();
+        }
+        
+        using var termSignalRegistration =
+            PosixSignalRegistration.Create(
+                PosixSignal.SIGTERM,
+                HandleShutdown);
+        
+        using var intSignalRegistration =
+            PosixSignalRegistration.Create(
+                PosixSignal.SIGINT,
+                HandleShutdown);
+        
         RootCommand rootCommand = new RootCommand("Filtering DNS-to-DoH Proxy");
         CommandSetter setter = new CommandSetter(rootCommand);
         
@@ -104,16 +123,15 @@ public static class Program
         {
             return 69;
         }
-
-        CancellationTokenSource token = new CancellationTokenSource();
-        Task tcpTask = tcpProduct.StartReceive(blockedDomains, zoneArgumentsArray, upstreamUrl);
-        Task udpTask = udpProduct.StartReceive(blockedDomains, zoneArgumentsArray, upstreamUrl);
+        
+        Task tcpTask = tcpProduct.StartReceive(blockedDomains, zoneArgumentsArray, upstreamUrl, shutdown.Token);
+        Task udpTask = udpProduct.StartReceive(blockedDomains, zoneArgumentsArray, upstreamUrl, shutdown.Token);
 
         try
         {
             await Task.WhenAll(tcpTask, udpTask);
         }
-        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        catch (OperationCanceledException) when (shutdown.IsCancellationRequested)
         {
             
         }

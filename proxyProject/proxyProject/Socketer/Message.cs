@@ -17,7 +17,10 @@ public static class Message
     
     public static QueryRecord? CheckMessage(EndPoint sender, byte[] buffer)
     {
-        QueryRecord queryRecord = new QueryRecord();
+        QueryRecord queryRecord = new()
+        {
+            OriginalData = buffer
+        };
         
         // CHECK #1 ---------------------------------------
         if (buffer.Length < 12)

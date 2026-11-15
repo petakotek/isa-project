@@ -27,25 +27,35 @@ public class UdpSocketProduct : ISocketProduct
     }
 
     public async Task StartReceive(List<LinkedList<string>>? blockedDomains,
-        List<ZoneFileArguments>? zoneArguments, Uri upstream, CancellationToken cancellationToken = default)
+        List<ZoneFileArguments>? zoneArguments, Uri upstream, CancellationToken cancellationToken)
     {
         using (_socket)
         {
             byte[] buffer = new byte[65536];
             var sender = SetupSender();
-
+            var activeRequests = new List<Task>();
             LogStartReceiving(); // intro listening message log
-            
-            while (true)
+
+            try
             {
-                var result = await _socket.ReceiveFromAsync(buffer.AsMemory(), sender, cancellationToken);
-                byte[] data = buffer[..result.ReceivedBytes];
-            
-                _ = Task.Run(async () =>
+                while (!cancellationToken.IsCancellationRequested)
                 {
-                    await ParseClientRequestAsync(blockedDomains, zoneArguments, upstream, cancellationToken, result, data);
-                }, cancellationToken);
+                    var result = await _socket.ReceiveFromAsync(buffer.AsMemory(), sender, cancellationToken);
+                    byte[] data = buffer[..result.ReceivedBytes];
+
+                    activeRequests.RemoveAll(task => task.IsCompletedSuccessfully);
+
+                    activeRequests.Add(ParseClientRequestAsync(
+                        blockedDomains, zoneArguments, upstream,
+                        cancellationToken, result, data));
+                }
             }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                
+            }
+
+            await Task.WhenAll(activeRequests);
         }
     }
 
@@ -176,6 +186,10 @@ public class UdpSocketProduct : ISocketProduct
             if (isOpt is not null)
             {
                 BinaryPrimitives.WriteUInt16BigEndian(truncatedResponse.AsSpan(10, 2), 1);
+            }
+            else
+            {
+                BinaryPrimitives.WriteUInt16BigEndian(truncatedResponse.AsSpan(10, 2), 0);
             }
             question.CopyTo(truncatedResponse, 12);
             optRR.CopyTo(truncatedResponse, 12 + question.Length);

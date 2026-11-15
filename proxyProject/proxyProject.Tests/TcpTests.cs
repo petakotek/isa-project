@@ -5,44 +5,101 @@ using proxyProject.Socketer;
 
 namespace proxyProject.Tests;
 
+[Trait("Category", "TcpTests")]
 public class TcpTests
 {
+    [Fact]
+    public async Task Query_SplitAcrossPrefixAndPayloadWrites_ReturnsCompleteResponse()
+    {
+        // Arrange
+        await using var server = new TestServer();
+        using var client = await server.Connect();
+        client.NoDelay = true;
+        var stream = client.GetStream();
+        byte[] frame = Query(501);
+
+        // Act
+        await stream.WriteAsync(frame.AsMemory(0, 2), server.Token);
+        await stream.WriteAsync(frame.AsMemory(2, 4), server.Token);
+        await Task.Delay(30, server.Token);
+        await stream.WriteAsync(frame.AsMemory(6), server.Token);
+        byte[] response = await ReadResponse(stream, server.Token).WaitAsync(TimeSpan.FromSeconds(2));
+
+        // Assert
+        AssertBlocked(response, 501);
+    }
+
+    [Fact]
+    public async Task IdleTcpClient_DoesNotStallUdpQueries()
+    {
+        // Arrange
+        await using var proxy = await LoggingAcceptanceHarness.StartAsync();
+        using var idle = await proxy.ConnectAsync(DnsTransport.Tcp);
+        using var active = await proxy.ConnectAsync(DnsTransport.Udp);
+        byte[] query = DnsTestWire.CreateQuery("www.proxy.test");
+        await active.SendAsync(query);
+        await active.ReceiveAsync(); // Warm up local processing.
+
+        // Act
+        await active.SendAsync(query);
+        byte[] response = await active.ReceiveAsync().WaitAsync(TimeSpan.FromSeconds(1));
+
+        // Assert
+        LoggingAcceptanceAssertions.AssertResponseMatchesQuery(response, query, expectedRcode: 0);
+    }
+
     
     [Fact]
     public async Task MultipleQueriesOnOneConnection_ReturnSeparateResponses()
     {
+        // Arrange
         await using var server = new TestServer();
         using var client = await server.Connect();
         var stream = client.GetStream();
         byte[] frames = Query(101).Concat(Query(102)).ToArray();
-        await stream.WriteAsync(frames, server.Token);
 
-        AssertBlocked(await ReadResponse(stream, server.Token), 101);
-        AssertBlocked(await ReadResponse(stream, server.Token), 102);
+        // Act
+        await stream.WriteAsync(frames, server.Token);
+        byte[] firstResponse = await ReadResponse(stream, server.Token);
+        byte[] secondResponse = await ReadResponse(stream, server.Token);
+
+        // Assert
+        AssertBlocked(firstResponse, 101);
+        AssertBlocked(secondResponse, 102);
     }
 
     [Fact]
     public async Task IdleClient_DoesNotPreventAnotherClientFromReceivingResponse()
     {
+        // Arrange
         await using var server = new TestServer();
         using var idle = await server.Connect();
         using var active = await server.Connect();
+
+        // Act
         await active.GetStream().WriteAsync(Query(201), server.Token);
-        AssertBlocked(await ReadResponse(active.GetStream(), server.Token), 201);
+        byte[] response = await ReadResponse(active.GetStream(), server.Token);
+
+        // Assert
+        AssertBlocked(response, 201);
     }
 
     [Fact]
     public async Task DisconnectDuringPayload_DoesNotStopListener()
     {
+        // Arrange
         await using var server = new TestServer();
-        using (var incomplete = await server.Connect())
-        {
-            await incomplete.GetStream().WriteAsync(Query(301).AsMemory(0, 5), server.Token);
-        }
+        using var incomplete = await server.Connect();
 
+        // Act
+        await incomplete.GetStream().WriteAsync(Query(301).AsMemory(0, 5), server.Token);
+        incomplete.Dispose();
         using var client = await server.Connect();
         await client.GetStream().WriteAsync(Query(302), server.Token);
-        AssertBlocked(await ReadResponse(client.GetStream(), server.Token), 302);
+        byte[] response = await ReadResponse(client.GetStream(), server.Token);
+
+        // Assert
+        AssertBlocked(response, 302);
     }
 
     [Theory]
@@ -50,13 +107,17 @@ public class TcpTests
     [InlineData(252)] // AXFR
     public async Task ZoneTransfer_ReturnsRefused(int queryType)
     {
+        // Arrange
         await using var server = new TestServer();
         using var client = await server.Connect();
         byte[] frame = Query(401);
         BinaryPrimitives.WriteUInt16BigEndian(frame.AsSpan(frame.Length - 4), (ushort)queryType);
-        await client.GetStream().WriteAsync(frame, server.Token);
 
+        // Act
+        await client.GetStream().WriteAsync(frame, server.Token);
         byte[] response = await ReadResponse(client.GetStream(), server.Token);
+
+        // Assert
         Assert.Equal((ushort)401, BinaryPrimitives.ReadUInt16BigEndian(response));
         Assert.True((response[2] & 0x80) != 0, "Expected a DNS response.");
         Assert.Equal(5, response[3] & 0x0f); // REFUSED, before blocklist processing
