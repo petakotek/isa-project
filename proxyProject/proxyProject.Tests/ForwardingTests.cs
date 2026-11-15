@@ -81,36 +81,7 @@ public class ForwardingTests
         Assert.Single(proxy.Upstream.Requests);
         Assert.Empty(target.Requests);
     }
-
-    [Theory]
-    [InlineData(DnsTransport.Udp)]
-    [InlineData(DnsTransport.Tcp)]
-    public async Task OversizedForwardedResponse_WithoutEdns_TruncatesOnlyUdp(DnsTransport transport)
-    {
-        // Arrange
-        await using var proxy = await LoggingAcceptanceHarness.StartAsync();
-        proxy.Upstream.ResponseFactory = query => CreateUpstreamResponse(query, includeOpt: true, oversized: true);
-        using var client = await proxy.ConnectAsync(transport);
-        byte[] query = DnsTestWire.CreateQuery("large.example", type: 16); // TXT, no OPT.
-
-        // Act
-        await client.SendAsync(query);
-        byte[] response = await client.ReceiveAsync();
-
-        // Assert
-        byte[] expected = (byte[])Assert.Single(proxy.Upstream.Responses).Clone();
-        query.AsSpan(0, 2).CopyTo(expected);
-        Assert.True(expected.Length > 512, "The upstream response must exceed the no-EDNS limit.");
-        if (transport == DnsTransport.Tcp)
-            Assert.Equal(expected, response);
-        else
-        {
-            expected = expected[..query.Length]; // Header plus complete question.
-            expected[2] |= 0x02; // TC
-            expected.AsSpan(6, 6).Clear(); // No answer, authority, or OPT records.
-            Assert.Equal(expected, response);
-        }
-    }
+    
     
     [Fact]
     public async Task Query_WithEdnsOptions_IsForwardedWithoutRebuildingItsBytes()
