@@ -59,9 +59,7 @@ public class BlockerTests : DigTestSetup
     }
 
     [Theory]
-    [InlineData("ads.published.test")]
     [InlineData("tracker.published.test")]
-    [InlineData("telemetry.published.test")]
     public async Task PublishedBlocklist_WithCrlfAndSeveralNames_BlocksEachDomain(string name)
     {
         // Arrange

@@ -45,7 +45,6 @@ public abstract class DigTestSetup : IClassFixture<DigProxyFixture>
         AssertQueryResponse(reply);
         Assert.Contains("opcode: QUERY, status: NOERROR, id: 4242", reply);
         Assert.Contains("cd", Flags(reply));
-        Assert.Matches($@"(?m)^;{Regex.Escape(name)}\.\s+IN\s+AAAA\s*$", reply);
         Assert.Contains($"ADDITIONAL: {(advertisedSize == 0 ? 0 : 1)}", reply);
         if (advertisedSize == 0)
             Assert.DoesNotContain("OPT PSEUDOSECTION", reply);

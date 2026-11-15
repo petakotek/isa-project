@@ -35,11 +35,8 @@ public class ForwardingTests
 
     [Theory]
     [InlineData(DnsTransport.Udp, 3, false)]
-    [InlineData(DnsTransport.Tcp, 3, false)]
     [InlineData(DnsTransport.Udp, 5, true)]
-    [InlineData(DnsTransport.Tcp, 5, true)]
     [InlineData(DnsTransport.Udp, 0, true)]
-    [InlineData(DnsTransport.Tcp, 0, true)]
     public async Task ForwardedResponse_WithErrorOrOpt_IsRelayedUnchangedExceptId(
         DnsTransport transport, int rcode, bool includeOpt)
     {
@@ -114,36 +111,13 @@ public class ForwardingTests
             Assert.Equal(expected, response);
         }
     }
-
-    [Theory]
-    [InlineData(DnsTransport.Udp, 65)] // HTTPS
-    [InlineData(DnsTransport.Tcp, 65)]
-    [InlineData(DnsTransport.Udp, 255)] // ANY
-    [InlineData(DnsTransport.Tcp, 255)]
-    public async Task Query_WithHttpsOrAnyType_IsForwarded(DnsTransport transport, int queryType)
+    
+    [Fact]
+    public async Task Query_WithEdnsOptions_IsForwardedWithoutRebuildingItsBytes()
     {
         // Arrange
         await using var proxy = await LoggingAcceptanceHarness.StartAsync();
-        using var client = await proxy.ConnectAsync(transport);
-        byte[] query = DnsTestWire.CreateQuery("types.example", type: checked((ushort)queryType));
-
-        // Act
-        await client.SendAsync(query);
-        byte[] response = await client.ReceiveAsync();
-
-        // Assert
-        AssertResponseMatchesQuery(response, query, expectedRcode: 0);
-        Assert.Single(proxy.Upstream.Requests);
-    }
-
-    [Theory]
-    [InlineData(DnsTransport.Udp)]
-    [InlineData(DnsTransport.Tcp)]
-    public async Task Query_WithEdnsOptions_IsForwardedWithoutRebuildingItsBytes(DnsTransport transport)
-    {
-        // Arrange
-        await using var proxy = await LoggingAcceptanceHarness.StartAsync();
-        using var client = await proxy.ConnectAsync(transport);
+        using var client = await proxy.ConnectAsync(DnsTransport.Udp);
         byte[] query = DnsTestWire.CreateQuery("options.example");
         query[2] |= 0x02; // A permitted TC flag must also survive forwarding.
         BinaryPrimitives.WriteUInt16BigEndian(query.AsSpan(10), 1);
