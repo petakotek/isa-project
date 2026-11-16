@@ -1,5 +1,3 @@
-TBD
-
 # ISA Project - Filtering DNS-to-DoH Proxy
 
 ## Obecné informace k projektu
@@ -8,20 +6,85 @@ použítí lokálních zone souborů, které program používá pro lokální zj
 obsahují blokované domény a ty nepřeposílá dále, kdy informuje klienta o tomto stavu.
 
 ## Instrukce pro sestavení a spuštění
+Pro sestavení projektu je nejprve nutné mít nainstalovaný .NET 10.
+### Instalace SDK
+.NET SDK dovoluje vývoj aplikací s .NET. Pokud nainstalujete SDK, nemusíte instalovat prostředí pro běh programu
+``` shell
+sudo apt-get update && \
+sudo apt-get install -y dotnet-sdk-10.0
+```
+### Prostředí pro běh programu
+``` shell
+sudo apt-get update && \
+sudo apt-get install -y aspnetcore-runtime-10.0
+```
+### Překlad
+vstupte do kořenové složky, kde bude i toho README.md. Následně za pomocí Makefile program přeložte
+`make` 
+Dojde k překladu aplikace.
+### Spuštění serveru
+Server je potom možné spustit:
+``` shell
+./isa-dnsproxy -u DOH_URL [-p PORT] [-a ADDRESS] [-z ZONEFILE]... [-b BLOCKLIST]... [-w TIMEOUT] [--insecure]
+./isa-dnsproxy -h | --help
+```
+Kde následující příznaky mají tento význam:
+- `-u DOH_URL`: DOH_URL je adresa externího DNS serveru, ten je volán pokud odpověď na zprávu nebyla nalezena v lokálním zone souboru nebo nebyla blokována.
+- `-p PORT`: PORT je port, na kterém má být server spuštěn, defaultní hodnota je `53`.
+- `-a ADDRESS`: ADDRESS je lokální adresa, na kterém server poběží. Jedná se o IPv4 nebo IPv6 adresu. Pokud adresa není
+vyplněna, tak se použijí `všechny lokální adresy`
+- `-z ZONEFILE`: ZONEFILE je cesta k zone souboru, který bude načten, může jich být více.
+- `-b BLOCKLIST`: BLOCKLIST je ceseta k souboru blokovaných domén, který bude načten. Může jich být více.
+- `-w TIMEOUT`: TIMEOUT je časový údaj v celých sekundách, který říká, kolik času má upstream na to, aby odpověděl. Defaultní
+hodnota je `3s`
+- `--insecure`: značka říká, zda má být zrušena verifikace TLS certifikátů.
 
 ## Implementované řešení a jeho chování
-
+Tato sekce popisuje implementaci daného řešení a jeho chování.
 ### Architektura daného řešení
+Projekt je rozdělen do dvou samostatných projektů, kdy projekt proxyProject je implementací serveru a proxyProject.Tests implementací
+testů nad serverem.
+
+Program začíná v souboru Program.cs, kde probíhá registrace dostupných příznaků. Následně je jsou volány repozitáře pro
+blokované soubory (`BlockerRepository`) a zone soubory (`ZoneRepository`), které implementují logiku zpracování těchto souborů a jejich kontrolu.
+Dojde k vytvoření továrních metod pro TCP a UDP komunikaci, tyto metody následně vrací instanci produktu, který vytváří pro
+sebe schránku (socket) a nastavuje si ji. Následně si každý produkt volá metodu `StartReceive`, která začíná odposlech serveru
+pro daný transportní protokol. Z této metody je následně vše řízeno.
+
+Souběžnost je docílena pomocí asynchroního I/O a úloh Task. - UDP a TCP běží souběžně. V Program.cs spouštíš obě přijímací smyčky a pomocí Task.WhenAll čeká na jejich dokončení.
+UDP a TCP jsou zároveň zpracovávány souběžně, nad každým UDP datagramem je spuštěn `ParseClientRequestAsync`, nečeká se na dokončení
+úlohy a je tedy možné příjmout dalšího klienta. Pro TCP to funguje podobně, zde je nejprve ustaveno spojení s klientem  a následně volána metoda
+`HandleClientAsync` a následně je pokračováno v příjímaní dalších klientů.
 
 ### Použité knihovny
-
+Používány systémové knihovny + NuGet balíček [System.CommandLine](https://www.nuget.org/packages/System.CommandLine)
 ### Použitý veřejný DoH resolver
+Použitý veřejný Doh resolver byl od společnosti Google (https://dns.google/dns-query). Dokumentace [[1](#google-llc-dns-over-https-doh-online-google-developers-2024-09-03-dostupné-z-httpsdevelopersgooglecomspeedpublic-dnsdocsdoh)] popisuje, že tento server dva endpointy, kdy jeden z nich
+přímo výchází z RFC 8484 [[2](#hoffman-paul-and-mcmanus-patrick-rfc-8484-dns-queries-over-https-doh-2018-httpswwwrfc-editororgrfcrfc8484)].
+To znamená, že server například musí implementovat GET a POST metody, pokud použiji metodu POST, tak DNS dotaz je součástí těla HTTP dotazu
+a jeho Content-Type hlavička dotazu odpovídá typu zprávy, v tomto případě `application/dns-message`.
 
 ### Jak jsou DNS zprávy zpracovávány a sestavovány
 
 ### Jak jsou zónové soubory uloženy a následně v nich vyhledáváno
+Jednotlivé soubory jsou uloženy jako struktury `ZoneFileArguments`, kdy každá tato struktura obsahuje rozhraní ILookup,
+které v sobě obsahuje název daného záznamu na řádku a strukturu `ZoneFileRowStruct`, ve kterém jsou uloženy všechna data daného řádku,
+tedy například owner, ttl apod. V této struktuře je zároveň rozhraní `IZoneData`, které využívá principu LSP (Liskov Substitution Principle). Tohoto vzoru jsem využil,
+jelikož jsem nepřišel na žádné jiné, pro mě, rozumné řešení.
 
-### Výňatek z programu tshark zachycující dotaz jednoho klienta
+V zónových souborech je následně vyhledáváno za pomocí LINQ. Hledání souboru, ve kterém se nachází daný záznam je v metodě
+`CheckLoadedZones`, kde za pomocí metody LINQ Where je nalezena struktura, kde její ORIGIN odpovídá dotazu nebo aspoň jeho část.
+Následně za pomocí `OrderByDescending` jsou seřazeny sestupně a vybrán ten první (nejdelší apex podle zadání vyhrává).
+Volání metody `GenerateLocalResponse` ochestruje sestavování odpovědi.
+
+Pokud daný zaznam obsahuje CNAME a nebyl na něj dotaz, přechází se do metody `GetCNameAnswers`. V metodě je prvně pokus o nalezení
+daného dotazovaného typu (pokud jich je víc se stejným typem, jsou generovány odpovědi pro všechny tyto záznamy).
+Následně je přečten CNAME zaznam, generována odpověď CNAME a přečtena jeho hodnota, s touto hodnotou je následně hledáno dál dokud
+se zaznam nenajde, dojde počet hopů (je jich 8), nebo dojde ke smyčce. Smyčka je kontrolována v pomocném struktuře `HashSet<string> visitedNames`.
+
+Implementovaná je funkcionalita pouze nad typy zmíněné v zadání. V případě dotazu na nepodporující typ je vypsán SOA záznam. Pokud je při
+zpracovávání zone souboru zjištěno, že má v sobě nepodporovaný typ, je vypsáno upozornění s konkrétním názvem a jakého řádku se týká
+### Výňatek z programu tcpdump zachycující dotaz jednoho klienta
 
 ```
 ./isa-dnsproxy -p 5300 -a 127.0.0.1 -u https://cloudflare-dns.com/dns-query
@@ -29,15 +92,26 @@ obsahují blokované domény a ty nepřeposílá dále, kdy informuje klienta o 
 dig @127.0.0.1 -p 5300 fit.vutbr.cz
 
 
-2026-11-15 14:18:44.493158 loopback0 Out IP (tos 0x0, ttl 64, id 482, offset 0, flags [none], proto UDP (17), length 81)
-    127.0.0.1.42081 > 127.0.0.1.5300: 19390+ [1au] A? fit.vutbr.cz. ar: . OPT UDPsize=1232 [COOKIE 00fc9e37c6c3519f] (53)
-2026-11-15 14:18:44.493561 loopback0 In  IP (tos 0x0, ttl 64, id 482, offset 0, flags [none], proto UDP (17), length 81)
-    127.0.0.1.42081 > 127.0.0.1.5300: 19390+ [1au] A? fit.vutbr.cz. ar: . OPT UDPsize=1232 [COOKIE 00fc9e37c6c3519f] (53)
-2026-11-15 14:18:44.701049 loopback0 Out IP (tos 0x0, ttl 64, id 4168, offset 0, flags [DF], proto UDP (17), length 91)
-    127.0.0.1.5300 > 127.0.0.1.42081: 19390$ q: A? fit.vutbr.cz. 1/0/1 fit.vutbr.cz. [4h] A 147.229.9.23 ar: . OPT UDPsize=1232 [Opt15 0012] (63)
-2026-11-15 14:18:44.701524 loopback0 In  IP (tos 0x0, ttl 64, id 4168, offset 0, flags [DF], proto UDP (17), length 91)
-    127.0.0.1.5300 > 127.0.0.1.42081: 19390$ q: A? fit.vutbr.cz. 1/0/1 fit.vutbr.cz. [4h] A 147.229.9.23 ar: . OPT UDPsize=1232 [Opt15 0012] (63)
+2026-11-16 08:20:59.059993 loopback0 In  IP (tos 0x0, ttl 64, id 43714, offset 0, flags [none], proto UDP (17), length 81)
+    127.0.0.1.45118 > 127.0.0.1.5300: [udp sum ok] UDP, length 53
+2026-11-16 08:20:59.187382 eth3  Out IP6 (flowlabel 0x6e91b, hlim 64, next-header TCP (6) payload length: 40) 2a00:11b1:10c0:f791:c1a2:3a1:ed1f:7a36.44304 > 2001:4860:4860::8888.443: Flags [S], cksum 0xaa15 (incorrect -> 0xd01b), seq 1456034008, win 64660, options [mss 1220,sackOK,TS val 1916799400 ecr 0,nop,wscale 10], length 0
+2026-11-16 08:20:59.214631 eth3  In  IP6 (flowlabel 0x4cfd8, hlim 121, next-header TCP (6) payload length: 40) 2001:4860:4860::8888.443 > 2a00:11b1:10c0:f791:c1a2:3a1:ed1f:7a36.44304: Flags [S.], cksum 0x87f2 (correct), seq 2632222400, ack 1456034009, win 65535, options [mss 1410,sackOK,TS val 4270268868 ecr 1916799400,nop,wscale 8], length 0
+2026-11-16 08:20:59.214718 eth3  Out IP6 (flowlabel 0x6e91b, hlim 64, next-header TCP (6) payload length: 32) 2a00:11b1:10c0:f791:c1a2:3a1:ed1f:7a36.44304 > 2001:4860:4860::8888.443: Flags [.], cksum 0xaa0d (incorrect -> 0xb632), seq 1, ack 1, win 64, options [nop,nop,TS val 1916799427 ecr 4270268868], length 0
+2026-11-16 08:20:59.242142 eth3  Out IP6 (flowlabel 0x6e91b, hlim 64, next-header TCP (6) payload length: 1544) 2a00:11b1:10c0:f791:c1a2:3a1:ed1f:7a36.44304 > 2001:4860:4860::8888.443: Flags [P.], cksum 0xaff5 (incorrect -> 0x3852), seq 1:1513, ack 1, win 64, options [nop,nop,TS val 1916799454 ecr 4270268868], length 1512
+2026-11-16 08:20:59.268660 eth3  In  IP6 (flowlabel 0x4cfd8, hlim 121, next-header TCP (6) payload length: 32) 2001:4860:4860::8888.443 > 2a00:11b1:10c0:f791:c1a2:3a1:ed1f:7a36.44304: Flags [.], cksum 0xac1f (correct), seq 1, ack 1513, win 1049, options [nop,nop,TS val 4270268923 ecr 1916799454], length 0
+2026-11-16 08:20:59.284035 eth3  In  IP6 (flowlabel 0x4cfd8, hlim 121, next-header TCP (6) payload length: 3656) 2001:4860:4860::8888.443 > 2a00:11b1:10c0:f791:c1a2:3a1:ed1f:7a36.44304: Flags [P.], cksum 0xb835 (incorrect -> 0xa6ad), seq 1:3625, ack 1513, win 1049, options [nop,nop,TS val 4270268938 ecr 1916799454], length 3624
+2026-11-16 08:20:59.284036 eth3  In  IP6 (flowlabel 0x4cfd8, hlim 121, next-header TCP (6) payload length: 425) 2001:4860:4860::8888.443 > 2a00:11b1:10c0:f791:c1a2:3a1:ed1f:7a36.44304: Flags [P.], cksum 0xf634 (correct), seq 3625:4018, ack 1513, win 1049, options [nop,nop,TS val 4270268938 ecr 1916799454], length 393
+2026-11-16 08:20:59.284102 eth3  Out IP6 (flowlabel 0x6e91b, hlim 64, next-header TCP (6) payload length: 32) 2a00:11b1:10c0:f791:c1a2:3a1:ed1f:7a36.44304 > 2001:4860:4860::8888.443: Flags [.], cksum 0xaa0d (incorrect -> 0xa191), seq 1513, ack 3625, win 70, options [nop,nop,TS val 1916799496 ecr 4270268938], length 0
+2026-11-16 08:20:59.284114 eth3  Out IP6 (flowlabel 0x6e91b, hlim 64, next-header TCP (6) payload length: 32) 2a00:11b1:10c0:f791:c1a2:3a1:ed1f:7a36.44304 > 2001:4860:4860::8888.443: Flags [.], cksum 0xaa0d (incorrect -> 0xa005), seq 1513, ack 4018, win 73, options [nop,nop,TS val 1916799496 ecr 4270268938], length 0
+2026-11-16 08:20:59.291599 eth3  Out IP6 (flowlabel 0x6e91b, hlim 64, next-header TCP (6) payload length: 112) 2a00:11b1:10c0:f791:c1a2:3a1:ed1f:7a36.44304 > 2001:4860:4860::8888.443: Flags [P.], cksum 0xaa5d (incorrect -> 0x651f), seq 1513:1593, ack 4018, win 73, options [nop,nop,TS val 1916799504 ecr 4270268938], length 80
+2026-11-16 08:20:59.331863 eth3  In  IP6 (flowlabel 0x4cfd8, hlim 121, next-header TCP (6) payload length: 32) 2001:4860:4860::8888.443 > 2a00:11b1:10c0:f791:c1a2:3a1:ed1f:7a36.44304: Flags [.], cksum 0x9bb5 (correct), seq 4018, ack 1593, win 1049, options [nop,nop,TS val 4270268978 ecr 1916799504], length 0
+2026-11-16 08:20:59.360071 eth3  Out IP6 (flowlabel 0x6e91b, hlim 64, next-header TCP (6) payload length: 245) 2a00:11b1:10c0:f791:c1a2:3a1:ed1f:7a36.44304 > 2001:4860:4860::8888.443: Flags [P.], cksum 0xaae2 (incorrect -> 0x27d4), seq 1593:1806, ack 4018, win 73, options [nop,nop,TS val 1916799572 ecr 4270268978], length 213
+2026-11-16 08:20:59.393274 eth3  In  IP6 (flowlabel 0x4cfd8, hlim 121, next-header TCP (6) payload length: 32) 2001:4860:4860::8888.443 > 2a00:11b1:10c0:f791:c1a2:3a1:ed1f:7a36.44304: Flags [.], cksum 0x9a56 (correct), seq 4018, ack 1806, win 1049, options [nop,nop,TS val 4270269048 ecr 1916799572], length 0
+2026-11-16 08:20:59.428685 eth3  In  IP6 (flowlabel 0x4cfd8, hlim 121, next-header TCP (6) payload length: 1123) 2001:4860:4860::8888.443 > 2a00:11b1:10c0:f791:c1a2:3a1:ed1f:7a36.44304: Flags [P.], cksum 0x3d97 (correct), seq 4018:5109, ack 1806, win 1049, options [nop,nop,TS val 4270269080 ecr 1916799572], length 1091
+2026-11-16 08:20:59.451747 loopback0 In  IP (tos 0x0, ttl 64, id 13795, offset 0, flags [DF], proto UDP (17), length 85) 127.0.0.1.5300 > 127.0.0.1.45118: [udp sum ok] UDP, length 57
+2026-11-16 08:20:59.476311 eth3  Out IP6 (flowlabel 0x6e91b, hlim 64, next-header TCP (6) payload length: 32) 2a00:11b1:10c0:f791:c1a2:3a1:ed1f:7a36.44304 > 2001:4860:4860::8888.443: Flags [.], cksum 0xaa0d (incorrect -> 0x994c), seq 1806, ack 5109, win 75, options [nop,nop,TS val 1916799689 ecr 4270269080], length 0
 ```
+Celý soubor doh.pcap je k dizopici je složce [docs/doh.pcap](/docs)
 
 ## Testování 
 the testing section described in Testing;
@@ -45,7 +119,7 @@ You MUST provide your own automated tests, run by make test, using the language'
 The testing section of README.md MUST make the tests reproducible: what was tested, why, how, in which environment (topology, software versions, the dev-envs commit), and with which inputs, expected outputs, and actual outputs. Raw inputs and outputs alone are not enough. Textual output SHOULD be preferred over screenshots. If a comparable tool exists, a brief comparison SHOULD be included.
 
 ## Známé limitace řešení
-Nejsou známé limitace řešení.
+Implementovaná je funkcionalita pouze nad typy zmíněné v zadání.
 
 ## Použití AI při projektu
 - Výpomoc s vysvětlením programování síťových věcí a paralelních procesů v C#
@@ -54,9 +128,13 @@ Nejsou známé limitace řešení.
 - Opravy překlepů
 - Výpomoc s nastavováním kontroly certifikátů za pomocí C#
 - Generace typů dotazů do slovníku v Logger.cs
+- Výpomoc při zápisu bitových operací
 
 ## Použité zdroje
-TBD
-- MOCKAPETRIS, Paul. RFC 1035: Domain Names - Implementation and Specification, 1987. https://www.rfc-editor.org/rfc/rfc1035
-- HOFFMAN, Paul and McMANUS, Patrick. RFC 8484: DNS Queries over HTTPS (DoH), 2018. https://www.rfc-editor.org/rfc/rfc8484
+
+##### HOFFMAN, Paul and McMANUS, Patrick. RFC 8484: DNS Queries over HTTPS (DoH), 2018. https://www.rfc-editor.org/rfc/rfc8484
+
+##### GOOGLE LLC. DNS-over-HTTPS (DoH). Online. Google Developers. 2024-09-03. Dostupné z: https://developers.google.com/speed/public-dns/docs/doh/
+
+##### MOCKAPETRIS, Paul. RFC 1035: Domain Names - Implementation and Specification, 1987. https://www.rfc-editor.org/rfc/rfc1035
 
