@@ -174,7 +174,17 @@ se zadáním a opravit chyby, které při testování byly objeveny.
 ### Jak to bylo testováno
 - Testy týkající se lokálních zone a block souborů byly testovány nad vytvořenými soubory ve složce `Fixures/`, následně byly 
 porovnávány očekávané výstupy se skutečnými
-- Testování zpráv probíhalo za pomocí vytvoření testovacího serveru 
+- Testování zpráv probíhalo za pomocí vytvoření testovacího serveru, na něj jsou následně posílány zprávy.
+Ověřuje se aktuální výstup a logování.
+- Startup testy testují spouštění serveru, to znamená, že je vypsána úvodní zpráva pro `listening on`, schránky poslouchají na portu,
+na kterém mají a že například dotaz využívající IPv6 není obsloužen, pokud 
+- Forwarding testy testují chování serveru nad uměle vytvořeným upstreamem, tedy že je například odstraněna hlavička dotazu, 
+příznaky nejsou modifikovány apod.
+- TCP a UDP testují situace, kdy může dojít k chybě. U UDP je testováno správné zaříznutí zprávy v případě, že odpověď je příliš velká
+a je nastaven `TC` příznak. U TCP například, že proxy musí zpracovat několik po sobě jdoucích dotazů na jedno připojení. Testováno to bylo tak,
+že byly odesílány kusy dotazu a následně porovnáváno chování, u UDP byla vytvořena uměle delší odpověď.
+- Testy na logování testovaly situace, kdy je potřeba vypsat různý výstup, tedy například pokud server obdrží SIGTERM. Testováno
+to bylo tak, že byly porovnávány výstupy s očekávanými.
 ### Prostředí pro testy
 Veškerý vývoj a testování probíhal v testovacím prostředí přidělené vyučujícími využívající Nix. Toto je důležitá informace,
 protože jinak nemusí projekt a testy fungovat správně. Projekt není určen pro Windows prostředí, ani Mac OS.
