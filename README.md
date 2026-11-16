@@ -36,7 +36,11 @@ hodnota je `3s`
 - `--insecure`: značka říká, zda má být zrušena verifikace TLS certifikátů.
 
 ## Implementované řešení a jeho chování
-Tato sekce popisuje implementaci daného řešení a jeho chování.
+Tato sekce popisuje implementaci řešení a jeho chování.
+Server zpracovává DNS dotazy pomocí lokálních zónových souborů, bloklistů nebo předáním upstream DoH resolveru.
+Svou činnost zaznamenává prostřednictvím třídy Logger. Implementace využívá pomocné datové struktury a metody rozdělené podle jejich odpovědností,
+což umožňuje jejich opakované použití.
+
 ### Architektura daného řešení
 Projekt je rozdělen do dvou samostatných projektů, kdy projekt proxyProject je implementací serveru a proxyProject.Tests implementací
 testů nad serverem.
