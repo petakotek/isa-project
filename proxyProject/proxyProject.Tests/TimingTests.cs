@@ -2,6 +2,7 @@ using System.Diagnostics;
 
 namespace proxyProject.Tests;
 // Created with AI assistance - Codex
+// and subsequently adapted by the author.
 [Trait("Category", "TimingTests")]
 public class TimingTests
 {

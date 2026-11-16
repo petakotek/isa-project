@@ -6,6 +6,7 @@ using static proxyProject.Tests.LoggingAcceptanceAssertions;
 
 namespace proxyProject.Tests;
 // Created with AI assistance - Codex
+// and subsequently adapted by the author.
 [Trait("Category", "StartupTests")]
 public class StartupTests
 {

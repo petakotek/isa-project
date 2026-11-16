@@ -1,7 +1,10 @@
 using System.Text.RegularExpressions;
 
 namespace proxyProject.Tests;
-// Created with AI assistance - Codex
+
+// This test helper was generated with the help of an AI tool (Codex)
+// and subsequently adapted by the author.
+
 
 // Reusable dig setup and helpers. This class contains no test cases.
 // xUnit creates one DigProxyFixture per concrete test class and disposes it afterwards.

@@ -5,6 +5,7 @@ using proxyProject.Socketer;
 
 namespace proxyProject.Tests;
 // Created with AI assistance - Codex
+// and subsequently adapted by the author.
 [Trait("Category", "TcpTests")]
 public class TcpTests
 {

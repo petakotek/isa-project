@@ -3,7 +3,7 @@
 namespace proxyProject.Tests;
 
 // Created with AI assistance - Codex
-
+// and subsequently adapted by the author.
 [Trait("Category", "BlockerTests")]
 public class BlockerTests : DigTestSetup
 {

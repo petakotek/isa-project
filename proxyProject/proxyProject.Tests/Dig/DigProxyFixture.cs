@@ -3,7 +3,8 @@ using System.Net;
 using System.Net.Sockets;
 
 namespace proxyProject.Tests;
-// Created with AI assistance - Codex
+// This test helper was generated with the help of an AI tool (Codex)
+// and subsequently adapted by the author.
 
 // One real proxy process per test class, with read-only fixtures and no public upstream dependency.
 public sealed class DigProxyFixture : IAsyncLifetime
