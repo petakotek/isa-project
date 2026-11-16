@@ -3,7 +3,7 @@
 ## Obecné informace k projektu
 Konzolová aplikace, která implementuje DNS proxy, která přijímá Do53 dotazy a přeposílá je DoH rekurzivnímu resolveru. Zároveň implementuje možnost
 použítí lokálních zone souborů, které program používá pro lokální zjištění odpovědi. Implementuje také načítání souborů, které v sobě
-obsahují blokované domény a ty nepřeposílá dále, kdy informuje klienta o tomto stavu.
+obsahují blokované domény a ty nepřeposílá dále, kdy informuje klienta o tomto stavu. Projekt vychází ze [zadání](https://git.fit.vutbr.cz/NESFIT/ISA-Project).
 
 ## Instrukce pro sestavení a spuštění
 Pro sestavení projektu je nejprve nutné mít nainstalovaný .NET 10.
@@ -13,10 +13,6 @@ Pro sestavení projektu je nejprve nutné mít nainstalovaný .NET 10.
 sudo apt-get update && \
 sudo apt-get install -y dotnet-sdk-10.0
 ```
-### Prostředí pro běh programu
-``` shell
-sudo apt-get update && \
-sudo apt-get install -y aspnetcore-runtime-10.0
 ```
 ### Překlad
 vstupte do kořenové složky, kde bude i toho README.md. Následně za pomocí Makefile program přeložte
@@ -29,7 +25,7 @@ Server je potom možné spustit:
 ./isa-dnsproxy -h | --help
 ```
 Kde následující příznaky mají tento význam:
-- `-u DOH_URL`: DOH_URL je adresa externího DNS serveru, ten je volán pokud odpověď na zprávu nebyla nalezena v lokálním zone souboru nebo nebyla blokována.
+- `-u DOH_URL`: DOH_URL je adresa externího DNS serveru, ten je volán pokud odpověď na zprávu nepatří do lokální zóny. Proxy odpovídá lokálně i při neexistujícím jménu (NXDOMAIN + SOA) nebo chybějícím typu (NOERROR, prázdná Answer sekce a SOA).
 - `-p PORT`: PORT je port, na kterém má být server spuštěn, defaultní hodnota je `53`.
 - `-a ADDRESS`: ADDRESS je lokální adresa, na kterém server poběží. Jedná se o IPv4 nebo IPv6 adresu. Pokud adresa není
 vyplněna, tak se použijí `všechny lokální adresy`
@@ -111,7 +107,7 @@ zpracovávání zone souboru zjištěno, že má v sobě nepodporovaný typ, je 
 ### Výňatek z programu tcpdump zachycující dotaz jednoho klienta
 
 ```
-./isa-dnsproxy -p 5300 -a 127.0.0.1 -u https://cloudflare-dns.com/dns-query
+./isa-dnsproxy -p 5300 -a 127.0.0.1 -u -u https://dns.google/dns-query
 
 dig @127.0.0.1 -p 5300 fit.vutbr.cz
 
@@ -178,11 +174,12 @@ porovnávány očekávané výstupy se skutečnými
 Ověřuje se aktuální výstup a logování.
 - Startup testy testují spouštění serveru, to znamená, že je vypsána úvodní zpráva pro `listening on`, schránky poslouchají na portu,
 na kterém mají a že například dotaz využívající IPv6 není obsloužen, pokud 
-- Forwarding testy testují chování serveru nad uměle vytvořeným upstreamem, tedy že je například odstraněna hlavička dotazu, 
+- Forwarding testy testují chování serveru nad uměle vytvořeným upstreamem, tedy že je například vynulována hlavička dotazu, 
 příznaky nejsou modifikovány apod.
 - TCP a UDP testují situace, kdy může dojít k chybě. U UDP je testováno správné zaříznutí zprávy v případě, že odpověď je příliš velká
-a je nastaven `TC` příznak. U TCP například, že proxy musí zpracovat několik po sobě jdoucích dotazů na jedno připojení. Testováno to bylo tak,
-že byly odesílány kusy dotazu a následně porovnáváno chování, u UDP byla vytvořena uměle delší odpověď.
+a je nastaven `TC` příznak [[4](#damas-joao-graff-michael-and-vixie-paul-rfc-6891-extension-mechanisms-for-dns-edns0-2013-httpswwwrfc-editororginforfc6891section-7)]. U TCP například, že proxy musí zpracovat několik po sobě jdoucích dotazů na jedno připojení, nebo že má dvoubytový prefix,
+který odpovídá délce [[3](#mockapetris-paul-rfc-1035-domain-names---implementation-and-specification-1987-httpswwwrfc-editororgrfcrfc1035)] [[5](#dickinson-john-et-al-rfc-7766-dns-transport-over-tcp---implementation-requirements-2016-httpswwwrfc-editororginforfc7766section-8)].
+Testováno to bylo tak, že byly odesílány kusy dotazu a následně porovnáváno chování, u UDP byla vytvořena uměle delší odpověď.
 - Testy na logování testovaly situace, kdy je potřeba vypsat různý výstup, tedy například pokud server obdrží SIGTERM. Testováno
 to bylo tak, že byly porovnávány výstupy s očekávanými.
 ### Prostředí pro testy
@@ -223,7 +220,7 @@ Passed!  - Failed:     0, Passed:   133, Skipped:     0, Total:   133, Duration:
 ```
 
 ## Známé limitace řešení
-Implementovaná je funkcionalita pouze nad typy zmíněné v zadání.
+Implementovaná je funkcionalita pouze nad typy zmíněné v zadání. Omezení na A, AAAA, NS, MX, CNAME a SOA se týká lokálních zón. Ostatní typy mimo lokální zóny se mohou předávat upstreamu.
 
 ## Použití AI při projektu
 - Výpomoc s vysvětlením programování síťových věcí a paralelních procesů v C#
@@ -242,3 +239,6 @@ Implementovaná je funkcionalita pouze nad typy zmíněné v zadání.
 
 ##### MOCKAPETRIS, Paul. RFC 1035: Domain Names - Implementation and Specification, 1987. https://www.rfc-editor.org/rfc/rfc1035
 
+##### DAMAS, Joao, GRAFF, Michael and VIXIE, Paul. RFC 6891: Extension Mechanisms for DNS (EDNS(0)), 2013. https://www.rfc-editor.org/info/rfc6891/#section-7
+
+##### DICKINSON, John et al. RFC 7766: DNS Transport over TCP - Implementation Requirements, 2016.  https://www.rfc-editor.org/info/rfc7766/#section-8
