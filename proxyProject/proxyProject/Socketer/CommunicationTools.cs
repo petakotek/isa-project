@@ -482,7 +482,7 @@ public class CommunicationTools
 
     public byte[] BuildRequest(QueryRecord query)
     {
-        byte[] request = (byte[])query.OriginalData.Clone();
+        byte[] request = query.OriginalData;
 
         BinaryPrimitives.WriteUInt16BigEndian(request.AsSpan(0, 2), 0);
 

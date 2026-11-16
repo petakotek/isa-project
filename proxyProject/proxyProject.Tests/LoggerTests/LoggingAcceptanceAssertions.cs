@@ -2,7 +2,7 @@ using System.Buffers.Binary;
 using System.Text.RegularExpressions;
 
 namespace proxyProject.Tests;
-
+// Created with AI assistance - Codex
 internal static class LoggingAcceptanceAssertions
 {
     private const int DnsHeaderLength = 12;

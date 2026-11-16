@@ -106,7 +106,7 @@ public class TcpSocketProduct : ISocketProduct
                         offset += received;
                     }
 
-                    await ParseClientRequest(blockedDomains,
+                    await ParseClientRequestAsync(blockedDomains,
                         zoneArguments,
                         upstream,
                         cancellationToken,
@@ -129,7 +129,7 @@ public class TcpSocketProduct : ISocketProduct
         }
     }
 
-    private async Task ParseClientRequest(List<LinkedList<string>>? blockedDomains, List<ZoneFileArguments>? zoneArguments, Uri upstream,
+    private async Task ParseClientRequestAsync(List<LinkedList<string>>? blockedDomains, List<ZoneFileArguments>? zoneArguments, Uri upstream,
         CancellationToken cancellationToken, Socket client, byte[] data)
     {
         EndPoint remote = client.RemoteEndPoint!;

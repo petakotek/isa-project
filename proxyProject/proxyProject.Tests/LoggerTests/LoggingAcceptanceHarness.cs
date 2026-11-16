@@ -7,7 +7,7 @@ using System.Net.Sockets;
 using System.Text;
 
 namespace proxyProject.Tests;
-
+// Created with AI assistance - Codex
 public enum DnsTransport
 {
     Udp,

@@ -2,7 +2,7 @@ using System.Diagnostics;
 using static proxyProject.Tests.LoggingAcceptanceAssertions;
 
 namespace proxyProject.Tests;
-
+// Created with AI assistance - Codex
 [Trait("Category", "LoggingAcceptance")]
 public class LoggingAcceptanceTests
 {

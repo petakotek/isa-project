@@ -65,7 +65,31 @@ To znamená, že server například musí implementovat GET a POST metody, pokud
 a jeho Content-Type hlavička dotazu odpovídá typu zprávy, v tomto případě `application/dns-message`.
 
 ### Jak jsou DNS zprávy zpracovávány a sestavovány
+**Zpracování DNS zpráv**
 
+DNS zprávy jsou zpracovávány v metodě `Message.CheckMessage()`, která provádí všechny kroky validace, které jsou popsány v 
+zadání projektu. V této metodě je zároveň vytvořena struktura `QueryRecord`, ve které je uložen cvelá dotaz pro pozdější práci, 
+jsou v ní další struktury reprezentující všechny sekce DNS dozazu a pomocné datové proměnné pro uložení originálního dotazu
+(`HeaderRecord, QuestionRecord, AnswerRecords, AuthorityRecords, AdditionalRecords`).
+
+**Sestavování DNS zpráv**
+
+V případě, že zadaný dotaz není blokován, ani v zone souboru. Je celý dotaz, který je uložen QueryRecord.OriginalData poslán na
+upstream bez původního Header ID. Následně jak je odpoveď obdržena, tak originální Header ID je zde vložen a odpoveď poslána klientovi.
+
+V případě, že je během zpracovávání dotazu nalezena nějaká chyba, tak je volána metoda `ParseResponse`, která na základě chyby (NOTIMP, REFUSED, FORMERR). Vygeneruje
+chybovou odpoveď klientovi metodou `GenerateErrorResponse`, zde je na základě RCODE sestavena odpoveď a poslána klientovi.
+
+V případě, že odpoveď je nalezena blokována. Je volána metoda `CheckBlockedDomains` uvnitř které je volána metoda stejně jako 
+v případě chyby a to `GenerateErrorResponse` a odesláno `NXDOMAIN` klientovi.
+
+Pokud se však dotaz nachází v zone souboru za pomocí metody `CheckLoadedZones`, je volána metoda `GenerateLocalResponse`,
+která orchestruje vytváření lokální odpovědi, sestaví hlavičku za pomocí metody `BuildHeaderAndFlags` a určuje také jestli je 
+potřeba přidat SOA zaznám do odpovědi, například pokud daný typ neexistuje, ale ORIGIN odpovídá. Kontroluje také, jestli dotaz nenese
+OPT a podle toho jej generuje. Sestavuje všechny odpovědi a další RR zaznámy. Volá pomocné metody pro sestavení odpovědi pro CNAME,
+pokud je potřeba `GetCNameAnswers` v opačném případě pro běžné odpovědi `GenerateRRecords`. Následně je vytvořena celá odpověď a vrácena hlavní metodě,
+`ParseClientRequestAsync` pro UDP a TCP. Ve všech těchto metodách, ze zaroveň pracuje s pomocnými strukturami, ze kterých se 
+získávají data.
 ### Jak jsou zónové soubory uloženy a následně v nich vyhledáváno
 Jednotlivé soubory jsou uloženy jako struktury `ZoneFileArguments`, kdy každá tato struktura obsahuje rozhraní ILookup,
 které v sobě obsahuje název daného záznamu na řádku a strukturu `ZoneFileRowStruct`, ve kterém jsou uloženy všechna data daného řádku,
@@ -83,7 +107,7 @@ Následně je přečten CNAME zaznam, generována odpověď CNAME a přečtena j
 se zaznam nenajde, dojde počet hopů (je jich 8), nebo dojde ke smyčce. Smyčka je kontrolována v pomocném struktuře `HashSet<string> visitedNames`.
 
 Implementovaná je funkcionalita pouze nad typy zmíněné v zadání. V případě dotazu na nepodporující typ je vypsán SOA záznam. Pokud je při
-zpracovávání zone souboru zjištěno, že má v sobě nepodporovaný typ, je vypsáno upozornění s konkrétním názvem a jakého řádku se týká
+zpracovávání zone souboru zjištěno, že má v sobě nepodporovaný typ, je vypsáno upozornění s konkrétním názvem a jakého řádku se týká.
 ### Výňatek z programu tcpdump zachycující dotaz jednoho klienta
 
 ```
@@ -126,7 +150,7 @@ Implementovaná je funkcionalita pouze nad typy zmíněné v zadání.
 - Výpomoc s vysvětlením a použítím Cancellation tokenů v C#
 - Výpomoc s testováním projektu a vytváření pomocných metod pro testování
 - Opravy překlepů
-- Výpomoc s nastavováním kontroly certifikátů za pomocí C#
+- Výpomoc s vysvětlováním a nastavováním kontroly certifikátů za pomocí C#
 - Generace typů dotazů do slovníku v Logger.cs
 - Výpomoc při zápisu bitových operací
 
