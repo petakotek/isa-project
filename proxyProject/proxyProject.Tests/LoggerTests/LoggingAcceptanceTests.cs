@@ -7,16 +7,16 @@ namespace proxyProject.Tests;
 public class LoggingAcceptanceTests
 {
     [Theory]
-    [InlineData(DnsTransport.Udp, "www.proxy.test")]
-    [InlineData(DnsTransport.Tcp, "www.proxy.test")]
-    [InlineData(DnsTransport.Udp, "test")]
-    [InlineData(DnsTransport.Tcp, "test")]
+    [InlineData(DnsTransport.Udp, "blocked-local-name.txt")]
+    [InlineData(DnsTransport.Tcp, "blocked-local-name.txt")]
+    [InlineData(DnsTransport.Udp, "blocked-test-tld.txt")]
+    [InlineData(DnsTransport.Tcp, "blocked-test-tld.txt")]
     public async Task Query_ForBlockedNameInLoadedZone_ReturnsLocalAnswerAndWritesOneLog(
-        DnsTransport transport, string blockedDomain)
+        DnsTransport transport, string blocklistFile)
     {
         // Arrange
         const string queryName = "www.proxy.test";
-        await using var proxy = await LoggingAcceptanceHarness.StartAsync(blocklist: blockedDomain + "\n");
+        await using var proxy = await LoggingAcceptanceHarness.StartAsync(blocklistFile: blocklistFile);
         using var client = await proxy.ConnectAsync(transport);
         byte[] query = DnsTestWire.CreateQuery(queryName);
         string expectedLog = $"{client.Endpoint} {queryName}. A local NOERROR";
@@ -43,7 +43,7 @@ public class LoggingAcceptanceTests
     {
         // Arrange
         const string queryName = "missing.proxy.test";
-        await using var proxy = await LoggingAcceptanceHarness.StartAsync(blocklist: "test\n");
+        await using var proxy = await LoggingAcceptanceHarness.StartAsync(blocklistFile: "blocked-test-tld.txt");
         using var client = await proxy.ConnectAsync(transport);
         byte[] query = DnsTestWire.CreateQuery(queryName);
         string expectedLog = $"{client.Endpoint} {queryName}. A local NXDOMAIN";

@@ -16,31 +16,26 @@ public enum DnsTransport
 
 internal sealed class LoggingAcceptanceHarness : IAsyncDisposable
 {
-    private readonly string _directory = Path.Combine(Path.GetTempPath(), $"dnsproxy-logging-{Guid.NewGuid():N}");
     private readonly StringBuilder _stdout = new();
     private readonly StringBuilder _stderr = new();
     private Process? _process;
     private Task[] _pumps = [];
-    private readonly bool _trace;
     private int _port;
     private string? _address;
 
     public TestDohUpstream Upstream { get; } = new();
     public string Stdout { get { lock (_stdout) return _stdout.ToString(); } }
     public string Stderr { get { lock (_stderr) return _stderr.ToString(); } }
-    public string TracePath => Path.Combine(_directory, "syscalls.txt");
     public int Port => _port;
 
-    private LoggingAcceptanceHarness(bool trace) => _trace = trace;
-
-    public static async Task<LoggingAcceptanceHarness> StartAsync(string blocklist = "ads.blocked.test\n",
-        bool trace = false, bool implicitOrigin = false, int? timeoutSeconds = 3,
+    public static async Task<LoggingAcceptanceHarness> StartAsync(string blocklistFile = "blocked.txt",
+        bool implicitOrigin = false, int? timeoutSeconds = 3,
         string? address = "127.0.0.1", bool includeZone = true)
     {
-        var server = new LoggingAcceptanceHarness(trace);
+        var server = new LoggingAcceptanceHarness();
         try
         {
-            await server.StartProcessAsync(blocklist, implicitOrigin, timeoutSeconds, address, includeZone);
+            await server.StartProcessAsync(blocklistFile, implicitOrigin, timeoutSeconds, address, includeZone);
             return server;
         }
         catch
@@ -50,22 +45,13 @@ internal sealed class LoggingAcceptanceHarness : IAsyncDisposable
         }
     }
 
-    private async Task StartProcessAsync(string blocklist, bool implicitOrigin, int? timeoutSeconds,
+    private async Task StartProcessAsync(string blocklistFile, bool implicitOrigin, int? timeoutSeconds,
         string? address, bool includeZone)
     {
         _address = address;
-        Directory.CreateDirectory(_directory);
-        var blockedFile = Path.Combine(_directory, "blocked.txt");
-        await File.WriteAllTextAsync(blockedFile, blocklist);
-        var zoneFile = Path.Combine(AppContext.BaseDirectory, "Fixtures", "proxy.test.zone");
-        if (implicitOrigin)
-        {
-            string[] lines = await File.ReadAllLinesAsync(zoneFile);
-            zoneFile = Path.Combine(_directory, "implicit-origin.zone");
-            await File.WriteAllLinesAsync(zoneFile, lines
-                .Where(line => !line.StartsWith("$ORIGIN"))
-                .Select(line => line.StartsWith('@') ? "proxy.test." + line[1..] : line));
-        }
+        var fixtures = Path.Combine(AppContext.BaseDirectory, "Fixtures");
+        var blockedFile = Path.Combine(fixtures, blocklistFile);
+        var zoneFile = Path.Combine(fixtures, implicitOrigin ? "implicit-origin.zone" : "proxy.test.zone");
         using (var reservation = new TcpListener(IPAddress.Loopback, 0))
         {
             reservation.Start();
@@ -83,18 +69,7 @@ internal sealed class LoggingAcceptanceHarness : IAsyncDisposable
             arguments.AddRange(["-w", timeout.ToString(CultureInfo.InvariantCulture)]);
 
         var start = CreateStartInfo(arguments.ToArray());
-        start.WorkingDirectory = _directory;
-        if (_trace)
-        {
-            string host = start.FileName;
-            string[] hostArguments = start.ArgumentList.ToArray();
-            start.FileName = "strace";
-            start.ArgumentList.Clear();
-            foreach (string argument in new[] { "-f", "-qq", "-xx", "-s", "131072", "-e",
-                         "trace=write,writev,sendto,sendmsg,dup,dup2,dup3,fcntl,close", "-o", TracePath, host }
-                     .Concat(hostArguments))
-                start.ArgumentList.Add(argument);
-        }
+        start.WorkingDirectory = AppContext.BaseDirectory;
         _process = Process.Start(start) ?? throw new InvalidOperationException("Could not start proxy.");
         _pumps = [CaptureOutputAsync(_process.StandardOutput, _stdout), CaptureOutputAsync(_process.StandardError, _stderr)];
 
@@ -199,7 +174,6 @@ internal sealed class LoggingAcceptanceHarness : IAsyncDisposable
         finally
         {
             await Upstream.DisposeAsync();
-            if (Directory.Exists(_directory)) Directory.Delete(_directory, recursive: true);
         }
     }
 }

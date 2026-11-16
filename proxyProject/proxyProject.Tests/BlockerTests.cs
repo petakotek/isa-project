@@ -65,9 +65,7 @@ public class BlockerTests : DigTestSetup
     public async Task PublishedBlocklist_WithCrlfAndSeveralNames_BlocksEachDomain(string name)
     {
         // Arrange
-        const string blocklist = "# published list\r\n127.0.0.1 localhost localhost.localdomain\r\n" +
-            "0.0.0.0 ads.published.test tracker.published.test telemetry.published.test\r\n";
-        await using var proxy = await LoggingAcceptanceHarness.StartAsync(blocklist: blocklist);
+        await using var proxy = await LoggingAcceptanceHarness.StartAsync(blocklistFile: "published-hosts.txt");
         using var client = await proxy.ConnectAsync(DnsTransport.Udp);
         byte[] query = DnsTestWire.CreateQuery(name);
 

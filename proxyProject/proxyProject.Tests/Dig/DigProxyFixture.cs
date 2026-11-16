@@ -5,10 +5,9 @@ using System.Net.Sockets;
 namespace proxyProject.Tests;
 // Created with AI assistance - Codex
 
-// One real proxy process per test class, with isolated inputs and no public upstream dependency.
+// One real proxy process per test class, with read-only fixtures and no public upstream dependency.
 public sealed class DigProxyFixture : IAsyncLifetime
 {
-    private readonly string _directory = Path.Combine(Path.GetTempPath(), $"dnsproxy-dig-{Guid.NewGuid():N}");
     private Process? _proxy;
     private Task<string>? _stdout;
     private Task<string>? _stderr;
@@ -19,14 +18,8 @@ public sealed class DigProxyFixture : IAsyncLifetime
         try
         {
             await Run("dig", ["-v"]);
-            Directory.CreateDirectory(_directory);
             var fixtures = Path.Combine(AppContext.BaseDirectory, "Fixtures");
-            var zoneFile = Path.Combine(_directory, "proxy.test.zone");
-            File.Copy(Path.Combine(fixtures, "proxy.test.zone"), zoneFile);
-            // Even with name compression, the large AAAA RRset exceeds 1232 octets.
-            foreach (var (name, count) in new[] { ("small", 9), ("medium", 24), ("large", 80) })
-                await File.AppendAllLinesAsync(zoneFile, Enumerable.Range(1, count)
-                    .Select(i => $"{name} IN AAAA 2001:db8::{i:x}"));
+            var zoneFile = Path.Combine(fixtures, "proxy.test.zone");
 
             // Ask the OS for a free, unprivileged TCP port; the proxy also binds UDP on it.
             using (var listener = new TcpListener(IPAddress.Loopback, 0))
@@ -47,7 +40,7 @@ public sealed class DigProxyFixture : IAsyncLifetime
                 "-z", Path.Combine(fixtures, "sub.proxy.test.zone"),
                 "-b", Path.Combine(fixtures, "blocked.txt")
             ]);
-            start.WorkingDirectory = _directory;
+            start.WorkingDirectory = AppContext.BaseDirectory;
             _proxy = Process.Start(start) ?? throw new InvalidOperationException("Could not start the proxy.");
             _stdout = _proxy.StandardOutput.ReadToEndAsync();
             _stderr = _proxy.StandardError.ReadToEndAsync();
@@ -133,7 +126,5 @@ public sealed class DigProxyFixture : IAsyncLifetime
             _proxy.Dispose();
             _proxy = null;
         }
-        if (Directory.Exists(_directory))
-            Directory.Delete(_directory, recursive: true);
     }
 }

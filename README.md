@@ -138,9 +138,79 @@ dig @127.0.0.1 -p 5300 fit.vutbr.cz
 Celý soubor doh.pcap je k dizopici je složce [docs/doh.pcap](/docs)
 
 ## Testování 
-the testing section described in Testing;
-You MUST provide your own automated tests, run by make test, using the language's native testing framework where one exists. They SHOULD cover all functionality required by the assignment, normal behavior and edge cases alike. Tests created with AI assistance MUST be marked (AI-USAGE.md).
-The testing section of README.md MUST make the tests reproducible: what was tested, why, how, in which environment (topology, software versions, the dev-envs commit), and with which inputs, expected outputs, and actual outputs. Raw inputs and outputs alone are not enough. Textual output SHOULD be preferred over screenshots. If a comparable tool exists, a brief comparison SHOULD be included.
+Testy jsou rozděleny do kategorií, které pokrývají.
+### Co bylo testováno
+- **Testy týkající se logování**
+  - `proxyProject.Tests/LoggerTests`
+
+- **Testy práce s blokovanými soubory a jejich fungování**
+    - `proxyProject.Tests/BlockerTests.cs`
+
+- **Testy testující zpracování dotazů za pomocí `dig`**
+  - `proxyProject.Tests/DigTests.cs`
+
+- **Testy na forwarding, které vytváří lokální testovací server, který posílá odpovědi**
+  - `proxyProject.Tests/ForwardingTests.cs`
+
+- **Testy na zpracování zpráv**
+  - `proxyProject.Tests/MessageTests.cs`
+
+- **Testy pokrývající případy spuštění serveru**
+  - `proxyProject.Tests/StartupTests.cs`
+
+- **Testy pokryvacící TCP komunikaci se serverem**
+  - `proxyProject.Tests/DigTests.cs`
+  - `proxyProject.Tests/TcpTests.cs`
+
+- **Testy pokryvacící UDP komunikaci se serverem**
+  - `proxyProject.Tests/DigTests.cs`
+
+- **Testy časovače**
+  - `proxyProject.Tests/TimingTests.cs`
+
+### Proč to bylo testováno
+Testy pokrývají zadání, kde byla implicitně popsána daná implementace, která musí být. Zároveň bylo potřeba zjistit případné nesrovnalosti
+se zadáním a opravit chyby, které při testování byly objeveny.
+### Jak to bylo testováno
+- Testy týkající se lokálních zone a block souborů byly testovány nad vytvořenými soubory ve složce `Fixures/`, následně byly 
+porovnávány očekávané výstupy se skutečnými
+- Testování zpráv probíhalo za pomocí vytvoření testovacího serveru 
+### Prostředí pro testy
+Veškerý vývoj a testování probíhal v testovacím prostředí přidělené vyučujícími využívající Nix. Toto je důležitá informace,
+protože jinak nemusí projekt a testy fungovat správně. Projekt není určen pro Windows prostředí, ani Mac OS.
+
+Stažení lokálního prostředí:
+```shell
+git clone https://git.fit.vutbr.cz/NESFIT/dev-envs.git
+```
+
+Aktivace lokálního prostředí
+```shell
+nix develop dev-envs#isa -c nix develop dev-envs#csharp
+```
+
+### Očekávaná odpověď z testů
+Testy je možné spustit příkazem v kořenovém adresáři projektu (tam, kde je toto README) příkazem
+```shell
+make test
+```
+Očekávaný podobný výstup je tento:
+```shell
+root@localnb:~/isa-project$ make test
+
+dotnet test ./proxyProject/proxyProject.Tests
+  Determining projects to restore...
+  All projects are up-to-date for restore.
+  proxyProject -> /ProxyProject/isa-project/proxyProject/proxyProject/bin/Debug/net10.0/isa-dnsproxy.dll
+  proxyProject.Tests -> /ProxyProject/isa-project/proxyProject/proxyProject.Tests/bin/Debug/net10.0/proxyProject.Tests.dll
+Test run for /ProxyProject/isa-project/proxyProject/proxyProject.Tests/bin/Debug/net10.0/proxyProject.Tests.dll (.NETCoreApp,Version=v10.0)
+VSTest version 18.0.2 (x64)
+
+Starting test execution, please wait...
+A total of 1 test files matched the specified pattern.
+
+Passed!  - Failed:     0, Passed:   133, Skipped:     0, Total:   133, Duration: 21 s - proxyProject.Tests.dll (net10.0)
+```
 
 ## Známé limitace řešení
 Implementovaná je funkcionalita pouze nad typy zmíněné v zadání.
